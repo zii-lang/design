@@ -1,0 +1,110 @@
+---
+title: Option, result and error handling
+sidebar_position: 5
+---
+
+Status: design notes as of 2026-11-29. The syntax is normative in [Grammar](./grammar.mdx).
+The typing and evaluation rules below are informal sketches for the statics and
+dynamics work, not final rules.
+
+## Decisions
+
+| Topic | Decision |
+|-------|----------|
+| Absence and failure | The prelude defines `option<T>` and `result<T, E>` as ordinary generic `vari` types. They are not built into the compiler. |
+| Destructuring | `is` patterns inside `if`/`loop` conditions. There is no separate `match`. |
+| Operators | `e?` propagates, `e ?? d` falls back to a default, and `e!!` unwraps or panics. |
+| `null` | Kept, but only pointer types `*T` may be `null`. Every other type expresses absence with `option`. |
+| Panic | `!!` needs an unrecoverable error, so panic exists: a defined abort with no unwinding. |
+
+## Prelude
+
+```z
+type option = vari<T> {
+    Some(value: T),
+    None,
+};
+
+type result = vari<T, E> {
+    Ok(value: T),
+    Err(error: E),
+};
+```
+
+The type checker only needs general rules for generic sum types. The three
+operators below are the only places where it treats `option` and `result`
+specially.
+
+## Consuming values
+
+```z
+// full form against a header
+if parse(s)
+    when is Ok(v)  => use(v);
+    when is Err(e) => log(e);
+endif;
+
+// short form, like Rust's `if let`
+if find(xs, k) is Some(i) => use(i); else => miss(); endif;
+
+// loop, like Rust's `while let`
+loop it.next() is Some(x) => push(x); endloop;
+
+// several headers
+if a, b
+    when is Some(x) and is Some(y) => f(x, y);
+    else => g();
+endif;
+```
+
+Binding rules for the statics:
+- The names a pattern binds are in scope only in the body of its `when` clause
+  (or the short form's body).
+- In `c1 and c2`, the bindings of `c1` are also visible in `c2`.
+- Under `or`, both sides must bind the same names with the same types, or
+  neither side may bind anything. To start with, the simplest option is to forbid
+  bindings under `or` entirely.
+- Exhaustiveness: an `if` with no `else` whose patterns cover every case (for
+  example `Ok` and `Err`) is exhaustive. Its type can then be the type of the
+  branches instead of unit ([Statics](./statics.mdx), rule V5).
+
+## Operators
+
+Below, Γ is the typing context, and "fn returns R" means the nearest enclosing
+`func` is declared to return R.
+
+| Form | Typing sketch | Evaluation |
+|------|---------------|------------|
+| `e?` | e : option⟨T⟩ and fn returns option⟨U⟩ ⊢ e? : T | `Some(v)?` → `v`; `None?` → `return None` |
+| | e : result⟨T,E⟩ and fn returns result⟨U,E⟩ ⊢ e? : T | `Ok(v)?` → `v`; `Err(x)?` → `return Err(x)` |
+| `e ?? d` | e : option⟨T⟩ or result⟨T,E⟩, and d : T ⊢ e ?? d : T | `Some(v) ?? d` → `v`; `None ?? d` → `d` (d is evaluated only here) |
+| `e!!` | e : option⟨T⟩ or result⟨T,E⟩ ⊢ e!! : T | `Some(v)!!` → `v`; `None!!` → panic; `Err(x)!!` → panic |
+
+Restrictions for the first version:
+- `?` does not convert error types. The `E` of the operand must be exactly the
+  `E` of the function's return type. A conversion mechanism, like Rust's
+  `From`, can come later together with traits.
+- Using `?` on an `option` inside a function that returns `result` (or the
+  other way round) is a static error.
+- Using `?` outside a function, or in a function that returns neither type, is
+  a static error.
+
+## Panic and safety
+
+Panic is a terminal state, `panic(msg)`. It is not a stuck state. The safety
+theorem will read:
+
+> If ⊢ e : τ, then e is a value, or e steps, or e is `panic`.
+
+Panic covers `!!` on None/Err. It is also the intended outcome for other
+checked runtime failures such as an out-of-bounds index or division by zero,
+though that part is not decided yet. `e?` needs `return` in the dynamics, so
+the small-step semantics needs evaluation contexts with function frames.
+
+## Open questions
+
+1. **Do panics include an error value?** `!!` on `Err(x)` could carry `x` into
+   the panic message, which would need a "printable" bound on `E`.
+
+Resolved 2026-11-29: the value of `if`/`loop` expressions (see [Statics](./statics.mdx),
+"Values of statements") and which types may hold `null` (pointer types only).

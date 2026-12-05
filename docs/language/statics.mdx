@@ -1,0 +1,348 @@
+---
+title: Statics
+sidebar_position: 3
+---
+
+Status: draft as of 2026-11-29. This file states the typing judgments and the
+decisions already made, with their explanations. The formal typing rules are on [Typing rules](./typing-rules.mdx). The syntax is defined in
+[Grammar](./grammar.mdx), and error handling in [Error handling](./error-handling.mdx).
+
+Tags: **decided** means the user chose it. **CONFIRM** means it was derived from
+a decision and still needs a yes or no.
+
+## Judgment forms
+
+| Judgment | Reads as |
+|----------|----------|
+| Γ; R ⊢ e : τ | In context Γ, inside a function returning R, expression e has type τ. |
+| Γ; R ⊢ s : τ ⊣ Γ′ | Statement s has value type τ and leaves the context Γ′ for the statements after it. |
+| Γ ⊢ τ ok | τ is a well-formed type: every name is bound and generic arguments have the right count. |
+| Γ ⊢ p : τ ⇒ Δ | Pattern p matches values of type τ and binds the names in Δ. |
+
+R exists because `return` and `e?` need the type of the enclosing function.
+Outside any function there is no R, so `return` and `?` are static errors there.
+
+## Special types
+
+- **unit**: the type of "no value". It has exactly one value.
+- **never**: the type of expressions and statements that do not finish
+  normally: `return`, `break`, `continue`, `goto`, and panic. never fits
+  wherever any type is expected, so a branch that returns early does not
+  conflict with branches that produce a value:
+
+  ```z
+  let v = if r
+      when is Ok(x)  => x;               // i32
+      when is Err(e) => return Err(e);   // never
+  endif;                                  // v : i32
+  ```
+
+Neither has surface syntax yet. Spelling them in annotations (for example `()`
+and `!`) is a separate grammar decision.
+
+## Primitive types (decided 2026-11-29)
+
+| Group | Types |
+|-------|-------|
+| Signed integers | `i8` `i16` `i32` `i64` `isize` |
+| Unsigned integers | `u8` `u16` `u32` `u64` `usize` |
+| Floats | `f32` `f64` |
+| Boolean | `bool`, whose only values are `true` and `false` |
+| Character | `char`, the element type of `string` (see "Open questions" below) |
+
+`isize` and `usize` have the width of a pointer on the target.
+
+### Literals
+
+| Rule | Statement |
+|------|-----------|
+| L1 | An integer literal (decimal, hex, octal or binary) takes its integer type from the expected type. If there is none, it defaults to **`u32`** (decided). |
+| L2 | An integer literal must fit its type: `let x : u8 = 300;` is a static error. |
+| L3 | A float literal is `f32` or `f64` from the expected type, and defaults to `f64`. (This default is an assumption that follows common practice; reply if you want another one.) |
+| L4 | `true` and `false` have type `bool`. Conditions in `if`/`loop` must have type `bool`; there is no implicit conversion from numbers or pointers. |
+| L5 | A negated integer literal, `-` applied directly to a NUMERIC, is typed as a single negative number. Its type comes from the expected type. If there is none, it defaults to **`i32`** (decided 2026-12-05). `let d = -1;` gives `d : i32`. |
+| L6 | The range check (L2) is applied to the final negative value, not to the number after the `-`. So `let m : i8 = -128;` is **valid**: `-128` is the minimum of `i8` (range -128 to 127), even though `128` by itself would not fit. `let n : i8 = -129;` is an error. With no expected type, the value must fit `i32` (L5). `let x = -3000000000;` is an error and is not widened to `i64`; write `let x : i64 = -3000000000;`. |
+| L7 | A negative literal whose expected type is unsigned is an error: `let u : u8 = -1;`. |
+
+L5 applies only when `-` is directly in front of the literal. It does not apply
+to `-(1)` (which is `-(1 : u32)`, an error) or to a variable:
+`let a = 1; let b = -a;` gives `a : u32`, so `-a` is an error. The lexer still
+produces `-` and `1` as separate tokens, so `a-1` keeps meaning subtraction.
+L5 is a typing rule on the AST shape "prefix `-` with a literal operand", not
+a new token.
+
+### Characters and strings (decided 2026-11-29)
+
+| Type | Meaning |
+|------|---------|
+| `char` | One byte of UTF-8 text. It has the same representation as `u8`, but it is a distinct type, so converting between the two must be explicit. A non-ASCII character takes several `char`s. Unicode-aware iteration belongs in the library. |
+| `str` | A non-owning view of UTF-8 text: `{ data : *char, len : usize }`. It never frees or grows its buffer. Placeholder name. |
+| `String` | Owned, growable UTF-8 text on the heap: `{ data : *char, len : usize, cap : usize }`. `len` and `cap` count bytes. |
+
+```z
+type str = struct {
+    data : *char,
+    len  : usize,
+};
+
+type String = struct {
+    data : *char,
+    len  : usize,
+    cap  : usize,
+};
+```
+
+Both types are ordinary prelude structs. The type checker treats them
+specially in only two places:
+
+| Rule | Statement |
+|------|-----------|
+| S1 | A string literal `"..."` has type `str`. It points into read-only memory that lives as long as the program. |
+| S2 | A character literal `'x'` has type `char`. It must hold exactly one byte after escapes are processed, so `'ab'` is an error, and so is `'é'` (2 bytes in UTF-8). |
+
+A `String` is built from a `str` through a library function that copies the
+text, so no implicit conversion is needed. Pointers use the normal pointer
+type (`*String`, `*str`).
+
+## Mutability, pointers and views (decided 2026-12-05)
+
+### Mutability
+
+| Rule | Statement |
+|------|-----------|
+| M1 | Variables are mutable by default. `let const x = e;` declares a read-only variable. Assigning to it, or modifying any part of it (a field, an element, or a call that mutates it), is a type error. A `let const` must have an initializer. |
+| M2 | `const *T` is a read-only pointer: nothing can be modified through it. `*T` is a mutable pointer. |
+| M3 | `&>e` gives `*T` if `e` is mutable, and `const *T` if `e` is `let const`. It is impossible to get a mutable pointer to a const variable. `const &>e` always gives `const *T`. |
+| M4 | `*T` converts implicitly to `const *T`. `const *T` never converts to `*T`. |
+| M5 | A function parameter's type is the promise: `p : const *T` means the function does not modify `*>p`. The type checker enforces this inside the function body. Writing `const` at the call site is optional, by M4. |
+| M6 | M4 applies only at the outermost pointer. Pointers nested inside must match exactly: `* *T` does **not** convert to `* const *T` (proposed; see the example below). |
+
+```z
+let len_of = func(p: const *String) : usize { ... };  // promises not to modify
+let append = func(p: *String, x: str) { ... };        // may modify
+
+let s : String = String::from("hi");
+len_of(&>s);             // ok: *String converts to const *String (M4)
+len_of(const &>s);       // ok
+append(&>s, "!");        // ok
+append(const &>s, "!");  // error: const *String is not *String (M4)
+
+let const c : String = String::from("hi");
+append(&>c, "!");        // error: &>c is const *String (M3)
+```
+
+Why M6 is needed. If `* *T` could convert to `* const *T`, `const` could be
+bypassed:
+
+```z
+let const secret : i32 = 1;
+let p  : *i32  = null;
+let pp : * const *i32 = &>p;   // rejected by M6
+*>pp = &>secret;               // would store a const *i32 into p
+*>p = 2;                       // and then modify secret through p
+```
+
+C has the same hole, which is why C++ forbids converting `char**` to
+`const char**`.
+
+### Borrowing: pointers and views into owned data
+
+These rules apply to **every** pointer or view whose target is owned by a
+variable: `*T`, `const *T`, `str`, and pointers into a `String`'s buffer or
+an array. The variable that owns the data is called the *owner*.
+
+| Rule | Statement |
+|------|-----------|
+| B1 | A pointer or view derived from owner `o` is valid only while `o` is alive and has not been modified by some other path. |
+| B2 | Modifying `o`'s data, directly or through any pointer `q`, invalidates every other pointer and view derived from `o`. Only `q` itself stays valid. This applies even when the modification would not reallocate anything. |
+| B3 | When `o` is dropped or goes out of scope, every pointer and view derived from it is invalidated. Returning `&>local` from a function is therefore an error. |
+| B4 | Using an invalidated pointer or view is an error. Take a new one after the modification. |
+| B5 | B1–B4 are checked at **compile time**. There is no runtime cost, and `str` stays `{ data, len }`. |
+
+```z
+let s : String = String::from("hi");
+let v : str    = s.view();
+append(&>s, "!");   // modifies s through a mutable pointer (B2)
+print(v);           // error: v was invalidated (B4)
+let w : str    = s.view();
+print(w);           // fine: new view taken after the modification
+
+let u : str = s.view();
+let _ = len_of(&>s);  // const parameter: s is not modified
+print(u);             // fine
+```
+
+### Borrowing values
+
+A *borrowing value* is any value that points into data owned by some
+variable: `*T`, `const *T`, `str`, or a struct or array that contains a
+borrowing value. Every borrowing value *borrows from* a set of owners. B1–B5
+apply to borrowing values as a whole: if any owner in the set is modified,
+moved or dropped, the value is invalidated.
+
+### Function results (decided 2026-12-05)
+
+| Rule | Statement |
+|------|-----------|
+| F1 | A borrowing value returned from a call borrows from **every** owner that the call's borrowing arguments borrow from. It is invalidated when any of them is modified, moved or dropped. No lifetime annotations are needed. |
+| F2 | Inside the function, a returned borrowing value may only be derived from borrowing parameters or from static data such as string literals. Deriving it from a local is an error (B3). |
+| F3 | Arguments that are not borrowing values (numbers, owned values moved in) do not count toward F1. |
+
+F1 is conservative. In `find(&>h, &>n)`, the result points into `h` only, but
+it is also invalidated by modifying `n`. To work around this, use the result
+before modifying `n`, copy it into an owned `String` first, or pass a clone
+of `n`. The checker only complains when a use of the result comes after the
+modification. An optional annotation to narrow
+this down can be added later without breaking existing code. Rust does not
+infer in this case: with more than one pointer input it requires a lifetime
+annotation.
+
+### Structs holding pointers (decided 2026-12-05)
+
+| Rule | Statement |
+|------|-----------|
+| D1 | A struct or array that contains a borrowing value is itself a borrowing value. It borrows from the union of what its fields borrow from. The struct being alive does **not** keep the targets alive; the targets' owners decide how long the struct stays valid. |
+| D2 | This is transitive: a struct containing such a struct is also a borrowing value, at any depth. |
+| D3 | When the struct is invalidated, using it or any of its fields is an error. This is conservative: it also covers fields that hold plain numbers. Invalidating only the affected fields is a possible refinement. |
+
+### Ownership and moves (decided 2026-12-05)
+
+| Rule | Statement |
+|------|-----------|
+| O1 | Each owned value has exactly one owner. `let t = s;`, passing `s` as an argument, returning it, or storing it in a field **moves** it, and the new place becomes the owner. |
+| O2 | A variable whose value was moved out can't be used until it is assigned again. This is checked at compile time. |
+| O3 | When an owner goes out of scope, its value is dropped. A moved-from variable is not dropped. Assigning to an owner drops its old value first. `let _ = e;` drops immediately (V10). |
+| O4 | Only types that own something move. A type is *copied* instead if it owns nothing: numbers, `bool`, `char`, pointers, `str`, and structs or arrays made only of these. `String` and any struct or array containing an owning type move. This is decided from the type's structure, with no annotation. |
+| O5 | A move counts as a modification for B2: moving `s` invalidates every pointer and view derived from `s`. |
+| O6 | If a variable is moved on only some paths (`if c => let t = s; endif;`), it can't be used afterwards. Whether to drop it at end of scope is decided at run time with a hidden flag. |
+
+```z
+let a : i32 = 1;
+let b = a;              // copy (O4): a is still usable
+
+let s : String = String::from("hi");
+let v = s.view();
+let t = s;              // move (O1): t now owns the text
+print(v);               // error: the move invalidated v (O5)
+print(s);               // error: s was moved (O2)
+print(t);               // fine
+                        // end of scope: t is dropped, s is not (O3)
+```
+
+| Rule | Statement |
+|------|-----------|
+| O7 | Nothing can be moved out of a struct field or an array element (decided 2026-12-05). `let x = p.name;` is an error when the field's type moves (O4). To get the value, clone it (`p.name.clone()`) or take a view of it. Fields of copyable types are copied as usual. |
+
+### Closures (decided 2026-12-05)
+
+| Rule | Statement |
+|------|-----------|
+| C1 | A `func` expression that uses a variable from an enclosing scope captures it. A captured owned value is **moved** into the closure (O1), so the outer variable can't be used afterwards (O2). |
+| C2 | A captured value of a copyable type (O4) is copied. The closure modifies only its own copy, never the outer variable. |
+| C3 | To share instead of move, capture a pointer: `let p = &>x; let f = func() { use(p); };`. The pointer is copied into the closure, so by D1 the closure is a borrowing value that borrows from `x`. |
+| C4 | A closure is dropped like any other owned value (O3), together with everything it captured. |
+
+```z
+let s : String = String::from("hi");
+let f = func() { print(s.view()); };   // s is moved into f (C1)
+print(s.view());                       // error: s was moved (O2)
+
+let n : i32 = 0;
+let g = func() { n += 1; };            // g has its own copy of n (C2)
+g();
+print(n);                              // prints 0
+```
+
+## Traits (required, design pending)
+
+Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
+
+| Trait | Purpose |
+|-------|---------|
+| `Copy` | Values of the type are copied instead of moved (O4). |
+| `Clone` | Explicit deep copy, `x.clone()`. Needed for O7 and for workarounds to F1. |
+| `Drop` | Custom cleanup when a value is dropped (O3), such as closing a file. |
+| operators | Overloading `+` and similar, as sketched in the generics blog post (`trait Additive`). |
+| bounds | Constraints on generic parameters, `func<T : Clone>(...)` (grammar §4). |
+| conversions | Numeric and `char` conversions as functions, such as `i64::from(x)`. There is no cast syntax (decided 2026-12-05). Proposed, not decided: lossy conversions (`i64` to `u8`) either name the truncation explicitly or return an `option`. |
+
+**Decided 2026-12-05:** `Copy` is derived automatically from O4's structural rule
+instead of being implemented by hand. A type is `Copy` exactly when it owns
+nothing, and a type that implements `Drop` is never `Copy`. This keeps O4
+without annotations and makes a wrong `Copy` impossible: copying a type that
+owns heap memory would free it twice. `Clone` and `Drop` are implemented
+explicitly.
+
+Still open for the trait design (reading list in [Insights](./insights.mdx), "Trait
+design: what to read"): declaration syntax, how a type implements a
+trait, whether dispatch is static (monomorphized) or dynamic, and the rules
+for which implementations are allowed where (coherence).
+
+## Values of statements (decided)
+
+Every `if`/`loop` body is a statement. The value of an `if`/`loop` is the value
+of the last expression evaluated in the body that ran. If that expression has
+no value, the result is unit.
+
+| Rule | Statement | Value type |
+|------|-----------|------------|
+| V1 | `e;` | type of e |
+| V2 | `{ s1 … sn }` | type of sn; an empty block is unit. `let` bindings end at `}`. |
+| V3 | `let …;`, `type …;`, `label x:` | unit |
+| V4 | `return …;`, `break;`, `continue;`, `goto x;` | never |
+
+### `if`
+
+| Rule | Case | Type of the `if` |
+|------|------|------------------|
+| V5 | There is an `else`, or the patterns are exhaustive, and every branch has type T (never-typed branches are ignored) | T |
+| V6 | No `else` and not exhaustive | unit. The branch values are discarded, because when no branch runs there is no value. |
+| V7 | There is an `else` (or the patterns are exhaustive), but the branches have different types | Always a type error, whether or not the `if` is used as a value. This is the same rule as for the arms of a `match` (decided 2026-11-29). |
+
+### `loop`
+
+**V8 (decided 2026-11-29).** A `loop` always has type unit. Loops exist to
+change state. The values of the `when` bodies and the `else` are discarded, so
+they don't need to agree with each other. If a loop ever needs to produce a
+value, the way to add it later is `break` with a value, as in Rust's
+`loop { break v; }`.
+
+### Assignment
+
+**V9 (decided 2026-11-29).** Assignment and compound assignment (`=`, `+=`,
+`-=`, and so on) have type unit. Their value is the single unit value, not the
+assigned value. So a branch that only mutates state, like `when c => x = 1;`,
+agrees with other unit branches under V7. Consequence: chained assignment
+`a = b = 0` is a type error unless `a` has type unit. `++` and `--` keep C
+semantics: prefix gives the new value, postfix gives the old value.
+
+### Discarding a value
+
+**V10 (decided 2026-11-29).** `;` does not discard a value (V1). To drop a
+value, bind it to `_`: `let _ = e;`. By V3 that statement has type unit. A
+`let` whose name is `_` adds nothing to the context, so `_` can never be read
+afterwards, and it can be used any number of times.
+
+```z
+if r
+    when is Ok(v)  => let _ = count(v);   // unit
+    when is Err(e) => log(e);             // unit
+endif;
+```
+
+## null (decided)
+
+| Rule | Statement |
+|------|-----------|
+| N1 | `null` has type `*T` for any T. T must come from the expected type: `let p : *i32 = null;` is fine, but `let p = null;` is an error because T cannot be inferred. |
+| N2 | Only pointer types `*T` contain `null`. A value of any other type is never null, so absence must be written as `option<T>`. |
+| N3 | The `null` literal pattern only matches values of type `*T`. |
+
+## Next
+
+1. Design traits: declaration syntax, implementations, dispatch, and the
+   `Copy`/`Clone`/`Drop` rules above. Then add layer 3: bounds, methods and
+   operator traits.
+2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
+3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
+   a control-flow graph (layer 4).

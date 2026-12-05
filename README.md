@@ -26,6 +26,7 @@ The repository is organized into the following areas:
 
 | Directory | Description |
 |---|---|
+| `docs/language/` | Design of the Z language itself: grammar, type system and the reasoning behind each decision. |
 | `docs/architecture/` | Overall architecture of the Z ecosystem and its components. |
 | `docs/projects/` | Technical designs for individual Z projects. |
 | `docs/decisions/` | Architecture Decision Records (ADRs). |

@@ -1,0 +1,641 @@
+---
+title: Typing rules (layers 1 and 2)
+sidebar_position: 4
+---
+
+This page holds the formal typing rules. The decisions and explanations they implement are in [Statics](./statics.mdx). Rule names such as V5, M1 or L5 refer to that page.
+
+Layer 1 is the core language. Layer 2 adds generics, `option`, `result` and
+the operators `?`, `??` and `!!`. Traits and bounds (layer 3) and the
+ownership checks (layer 4) are not here. The rules are *declarative*: they
+say which typings are correct, not how to find them. How to find them is in
+"Inference algorithm" at the end.
+
+## Choices made while writing these rules (decided 2026-12-05)
+
+These points were not covered by earlier decisions. They were proposed while
+writing the rules and are now all confirmed.
+
+| # | Choice | Where |
+|---|--------|-------|
+| K1 | **Curried functions.** `func(a: A, b: B) : C` has type `A -> B -> C`, as in the generics post. `f(x, y)` means `f(x)(y)`, so partial application `f(x)` is allowed. Because of this, **function parameters can't have default values**: `f(x)` would be ambiguous. Struct fields keep their defaults. | T-Func, T-App |
+| K2 | **Implicit return.** A function body is a block, and its value (V2) is the return value, the same rule as for `if`. `return` is still allowed for early exit. A body whose last statement doesn't match the return type is a type error, and `let _ = e;` fixes it (V10). | T-Func |
+| K3 | **No automatic generalization.** Only a `func<T…>` expression bound by `let` is generic. Unannotated parameters and variables get one fixed type, inferred locally. | T-LetGen, inference |
+| K4 | **`or` alternatives restart from the same header.** `if a when == 1 or == 2` means `a == 1 \|\| a == 2`. Both sides must consume the same number of headers and bind the same names. | C-Or |
+| K5 | **Shadowing is allowed.** `let x = 1; let x = "a";` hides the first `x`. | T-Let |
+| K6 | **`type N = struct/enum/vari …` creates a new nominal type; any other `type N = A` is a transparent alias.** `struct`, `enum` and `vari` may only appear on the right of a `type` declaration. There are no anonymous struct types. | Declarations |
+| K7 | **Module-level functions are mutually recursive.** Every module-level `let x = func…` is visible in every other one. All other statements are checked in order. `type` declarations are visible in their whole block, including in themselves. | T-Module |
+| K8 | **`.` and `[]` see through pointers.** `p.f` works when `p : *S` or `const *S`, as if it were `(*>p).f`. | P-FieldPtr |
+| K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
+| K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
+| K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
+| K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). Generic enums (`enum<T> : T`) wait for layer 3, because they need a bound such as "T is an integer type". | Declarations |
+| K13 | **Array sizes are integer literals.** `T[n]` needs a literal `n`. Constant expressions come later. | WF-Array |
+| K14 | **Equality in layers 1–2** covers numbers, `bool`, `char`, enums and pointers only. Comparing structs, `str` or `String` needs traits (layer 3). | T-Eq |
+| K15 | **Case names.** Cases are written `N::C`. Bare names work only for the prelude cases `Some`, `None`, `Ok` and `Err`. | T-Ctor |
+| K16 | **`when all` makes the `if` unit.** With independent clauses, several bodies may run, so there is no single value. | T-IfFull |
+| K17 | **`&>` needs a place.** `&>x`, `&>p.f`, `&>a[i]` and `&>*>p` are fine. `&>f()` is an error, because a temporary has no owner to borrow from. | T-AddrOf |
+
+## Notation
+
+| Symbol | Ranges over |
+|--------|-------------|
+| `x`, `f`, `N`, `C`, `ℓ` | variables, fields, type names, case names, labels |
+| `e`, `s`, `p`, `c` | expressions, statements, patterns, conditions |
+| `τ`, `σ`, `ρ`, `A`, `B` | types |
+| `α` | type variables |
+| `ι` | integer types: `i8`…`i64`, `isize`, `u8`…`u64`, `usize` |
+| `φ` | float types: `f32`, `f64` |
+| `ν` | numeric types: ι or φ |
+| `μ` | mutability: `mut` or `const` |
+| `ᾱ`, `σ̄` | lists |
+
+```
+Types       τ ::= ι | φ | bool | char | unit | never
+                | *τ | const *τ | τ[n] | τ → τ
+                | N<τ̄> | α
+Schemes     S ::= ∀ᾱ. τ                (ᾱ may be empty; then S is just τ)
+```
+
+`str`, `String`, `option` and `result` are names `N` declared in the prelude.
+`→` is right-associative: `A → B → C` = `A → (B → C)`.
+
+Contexts:
+
+| Context | Holds |
+|---------|-------|
+| Θ | Type declarations: `N<ᾱ> = struct {…}`, `enum {…}`, `vari {…}`, alias or opaque. |
+| Γ | Variables `x :μ S`, and the type variables in scope `α`. |
+| R | The return type of the enclosing function, or `·` at module level. |
+| L | The loop labels in scope, and whether we are inside a loop body. |
+
+The full judgment is `Θ; Γ; R; L ⊢ e : τ`. Each rule shows only the
+contexts it uses; the others pass through unchanged.
+
+| Judgment | Meaning |
+|----------|---------|
+| `Γ ⊢ τ ok` | τ is well formed |
+| `Γ ⊢ e : τ` | expression e has type τ |
+| `Γ ⊢ e place μ : τ` | e is a place (something with a memory location) of type τ and mutability μ |
+| `Γ ⊢ s : τ ⊣ Γ′` | statement s has value type τ and leaves context Γ′ |
+| `Γ ⊢ p : τ ⇒ Δ` | pattern p matches type τ and binds Δ |
+| `Γ; H₀; H ⊢ c ⇒ Δ ⊣ H′` | condition c, with header types H₀ (all) and H (not yet consumed), binds Δ and leaves H′ |
+
+## Subsumption
+
+There are only two implicit conversions:
+
+```
+Γ ⊢ e : *τ                       Γ ⊢ e : never
+──────────────── (T-Const)       ─────────────── (T-Never)
+Γ ⊢ e : const *τ                 Γ ⊢ e : τ
+```
+
+T-Const applies only at the outermost pointer (M4, M6): `* *τ` does not
+become `* const *τ`. T-Never is what lets an early `return` sit next to
+branches that produce a value (V5).
+
+## Well-formed types
+
+```
+τ ∈ ι ∪ φ ∪ {bool, char, unit, never}
+───────────────────────────────────── (WF-Prim)
+Γ ⊢ τ ok
+
+Γ ⊢ τ ok                                Γ ⊢ τ ok
+──────────── (WF-Ptr)                   ──────────────── (WF-ConstPtr)
+Γ ⊢ *τ ok                               Γ ⊢ const *τ ok
+
+Γ ⊢ τ ok    n an integer literal ≥ 0    Γ ⊢ τ₁ ok    Γ ⊢ τ₂ ok
+──────────────────────── (WF-Array)    ─────────────────────── (WF-Fun)
+Γ ⊢ τ[n] ok                             Γ ⊢ τ₁ → τ₂ ok
+
+α ∈ Γ
+──────── (WF-Var)
+Γ ⊢ α ok
+
+Θ(N) has parameters α₁…αₖ, where α_{j+1}…αₖ have defaults d_{j+1}…dₖ
+j ≤ m ≤ k        Γ ⊢ τᵢ ok for i ≤ m
+──────────────────────────────────────────────────────────────── (WF-Named)
+Γ ⊢ N<τ₁…τₘ> ok,   meaning N<τ₁…τₘ, d_{m+1}…dₖ>
+```
+
+A bare `N` means `N<>`, which is allowed only when every parameter has a
+default. The surface type `A -> B` translates to `A → B`; `*A`, `const *A`,
+`A[n]` and `(A)` translate directly. `unit` and `never` have no surface
+syntax yet: they arise only through inference. `..` (variadic) is not
+covered by layers 1–2.
+
+## Type declarations
+
+Before the statements of a block are checked, all `type` declarations in the
+block are collected into Θ. They can refer to each other and to themselves
+(K7). Two declarations of the same name in the same block are an error.
+
+**Struct.** `type N = struct<ᾱ> { f₁ : A₁ [= d₁], …, fₙ : Aₙ [= dₙ] }`
+- The field names are distinct.
+- Γ, ᾱ ⊢ Aᵢ ok for every field.
+- A default dᵢ must have type Aᵢ in an empty variable context: it may not
+  mention local variables.
+- Result: Θ(N) = struct&lt;ᾱ> \{ f̄ : Ā \}.
+
+**Enum.** `type N = enum [: ι] { C₁ [= n₁], …, Cₖ [= nₖ] }`
+- The underlying type ι defaults to `u32` (K12).
+- Each nᵢ is an integer literal that fits ι. A member without `=` takes the
+  previous value + 1, and the first defaults to 0.
+- The names are distinct and the values are distinct.
+- Result: each `N::Cᵢ` has type N.
+- `enum<T>` is rejected in layers 1–2 (K12).
+
+**Variant.** `type N = vari<ᾱ> [: ι] { C₁[(x̄₁ : Ā₁)] [= n₁], … }`
+- The case names are distinct. Γ, ᾱ ⊢ A ok for every payload type.
+- The tag type ι defaults to `u32`. Discriminants follow the enum rule.
+- Result: constructor schemes
+  `N::C : ∀ᾱ. A₁ → … → Aₖ → N<ᾱ>` for a payload of k fields, and
+  `N::C : ∀ᾱ. N<ᾱ>` for no payload.
+- The payload field names (`r: T`) are documentation only; construction is
+  positional.
+
+**Alias.** `type N = A`, where A is not a struct, enum or vari: N is the same
+type as A (K6). Aliases have no parameters.
+
+**Opaque.** `type N;` declares a type with no values that can be written in
+source. Only `*N` and `const *N` are useful (for FFI).
+
+**WF-Size.** A type may not contain itself *by value*. Build a graph with an
+edge N → M whenever a field or payload of N, after substituting generic
+arguments, mentions M other than behind `*` or `const *`. Arrays count as by
+value. Function types do not, because a function value has a fixed size. The
+graph must have no cycles. So `type list = vari<T> { Cons(h: T, t: list<T>),
+Nil }` is rejected, while `Cons(h: T, t: *list<T>)` is accepted.
+
+## Literals
+
+```
+n an integer literal whose value fits ι
+─────────────────────────────────────── (T-Int)
+Γ ⊢ n : ι
+
+ι signed       −n fits ι
+───────────────────────── (T-NegInt)      `-` written directly before n (L5–L7)
+Γ ⊢ −n : ι
+
+n a float literal                         c one byte after escapes
+──────────────── (T-Float)                ──────────────────────── (T-Char)
+Γ ⊢ n : φ                                 Γ ⊢ 'c' : char
+
+──────────────── (T-True)  ───────────────── (T-False)  ──────────────── (T-Str)
+Γ ⊢ true : bool            Γ ⊢ false : bool             Γ ⊢ "…" : str
+
+Γ ⊢ τ ok
+────────────────── (T-Null)
+Γ ⊢ null : *τ
+
+Γ ⊢ eᵢ : τ  for i = 1…n    (n ≥ 0)
+─────────────────────────────────── (T-Array)
+Γ ⊢ [e₁, …, eₙ] : τ[n]
+```
+
+Defaults when nothing fixes the type (L1, L3, L5) are part of inference, not
+of these rules.
+
+## Variables, instantiation and constructors
+
+```
+Γ(x) = μ ∀ᾱ. τ      Γ ⊢ σᵢ ok
+────────────────────────────── (T-Var)
+Γ ⊢ x : τ[σ̄/ᾱ]
+
+Γ(x) = μ ∀α₁…αₖ. τ     Γ ⊢ σᵢ ok for i ≤ m     α_{m+1}…αₖ have defaults d
+──────────────────────────────────────────────────────────────────────── (T-Turbofish)
+Γ ⊢ x::<σ₁…σₘ> : τ[σ₁…σₘ, d_{m+1}…dₖ / ᾱ]
+
+Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     Γ ⊢ σ̄ ok
+─────────────────────────────────────────────── (T-Ctor)
+Γ ⊢ N::C : (A₁ → … → Aₖ → N<σ̄>)[σ̄/ᾱ]
+
+Θ(N) = enum { …, C, … }
+──────────────────────── (T-EnumMember)
+Γ ⊢ N::C : N
+```
+
+With a turbofish, `N::<σ̄>::C` fixes σ̄. With k = 0, `N::C : N<σ̄>`. Under
+K15, a bare `Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
+
+## Operators
+
+```
+Γ ⊢ e₁ : ν    Γ ⊢ e₂ : ν    ⊕ ∈ {+, -, *, /, %}
+──────────────────────────────────────────────── (T-Arith)
+Γ ⊢ e₁ ⊕ e₂ : ν
+
+Γ ⊢ e₁ : τ    Γ ⊢ e₂ : τ    τ ∈ ι ∪ {bool}    ⊕ ∈ {&, |, ^}
+───────────────────────────────────────────────────────────── (T-Bit)
+Γ ⊢ e₁ ⊕ e₂ : τ
+
+Γ ⊢ e₁ : ι₁    Γ ⊢ e₂ : ι₂    ⊕ ∈ {<<, >>}
+─────────────────────────────────────────── (T-Shift)
+Γ ⊢ e₁ ⊕ e₂ : ι₁
+
+Γ ⊢ e₁ : τ    Γ ⊢ e₂ : τ    τ ∈ ν ∪ {bool, char} ∪ enums ∪ pointers    ⊕ ∈ {==, !=}
+───────────────────────────────────────────────────────────────────────────────── (T-Eq)
+Γ ⊢ e₁ ⊕ e₂ : bool
+
+Γ ⊢ e₁ : τ    Γ ⊢ e₂ : τ    τ ∈ ν ∪ {char}    ⊕ ∈ {<, <=, >, >=}
+──────────────────────────────────────────────────────────────── (T-Ord)
+Γ ⊢ e₁ ⊕ e₂ : bool
+
+Γ ⊢ e₁ : bool    Γ ⊢ e₂ : bool    ⊕ ∈ {&&, ||}           Γ ⊢ e : bool
+────────────────────────────────────────── (T-Logic)    ────────────── (T-Not)
+Γ ⊢ e₁ ⊕ e₂ : bool                                       Γ ⊢ !e : bool
+
+Γ ⊢ e : τ    τ a signed ι or a φ    e not a literal       Γ ⊢ e : ι
+──────────────────────────────────────────────── (T-Neg)  ──────────── (T-BitNot)
+Γ ⊢ -e : τ                                                Γ ⊢ ~e : ι
+
+Γ ⊢ e place mut : ι
+────────────────────────────────────── (T-Incr)
+Γ ⊢ ++e : ι    Γ ⊢ --e : ι    Γ ⊢ e++ : ι    Γ ⊢ e-- : ι
+```
+
+For pointers in T-Eq, `*τ` and `const *τ` may be compared with each other
+after T-Const. Division by zero, overflow and too-large shifts are run-time
+matters (dynamics).
+
+## Places, pointers and fields
+
+A *place* is an expression that names a memory location. Places are what
+assignment, `&>` and `++` need.
+
+```
+Γ(x) = μ τ      (not generic)
+───────────────────────────── (P-Var)
+Γ ⊢ x place μ : τ
+
+Γ ⊢ e : *τ                         Γ ⊢ e : const *τ
+──────────────────────── (P-Deref) ──────────────────────────── (P-DerefConst)
+Γ ⊢ *>e place mut : τ              Γ ⊢ *>e place const : τ
+
+Γ ⊢ e place μ : N<σ̄>    Θ(N) = struct<ᾱ> { …, f : A, … }
+────────────────────────────────────────────────────────── (P-Field)
+Γ ⊢ e.f place μ : A[σ̄/ᾱ]
+
+Γ ⊢ e : *N<σ̄>  (resp. const *N<σ̄>)     Θ(N) has field f : A
+─────────────────────────────────────────────────────────── (P-FieldPtr)
+Γ ⊢ e.f place mut (resp. const) : A[σ̄/ᾱ]
+
+Γ ⊢ e place μ : τ[n]    Γ ⊢ i : usize
+────────────────────────────────────── (P-Index)
+Γ ⊢ e[i] place μ : τ
+
+Γ ⊢ e : *τ[n]  (resp. const *τ[n])    Γ ⊢ i : usize
+──────────────────────────────────────────────────── (P-IndexPtr)
+Γ ⊢ e[i] place mut (resp. const) : τ
+```
+
+Places can be read, and non-place structs and arrays can still be accessed:
+
+```
+Γ ⊢ e place μ : τ                Γ ⊢ e : N<σ̄>    Θ(N) has field f : A
+────────────────── (T-Place)     ──────────────────────────────────────── (T-Field)
+Γ ⊢ e : τ                        Γ ⊢ e.f : A[σ̄/ᾱ]
+
+Γ ⊢ e : τ[n]    Γ ⊢ i : usize
+────────────────────────────── (T-Index)
+Γ ⊢ e[i] : τ
+```
+
+Address-of (M3, K17):
+
+```
+Γ ⊢ e place mut : τ           Γ ⊢ e place const : τ          Γ ⊢ e place μ : τ
+───────────────── (T-AddrOf)  ─────────────────────── (T-AddrOfConst)  ───────────────────── (T-ConstAddrOf)
+Γ ⊢ &>e : *τ                  Γ ⊢ &>e : const *τ             Γ ⊢ const &>e : const *τ
+```
+
+An out-of-bounds index is a run-time panic (dynamics).
+
+## Assignment
+
+```
+Γ ⊢ e₁ place mut : τ    Γ ⊢ e₂ : τ
+─────────────────────────────────── (T-Assign)
+Γ ⊢ e₁ = e₂ : unit
+
+Γ ⊢ e₁ place mut : τ    Γ ⊢ e₁ ⊕ e₂ : τ  by T-Arith, T-Bit or T-Shift
+────────────────────────────────────────────────────────────────────── (T-CompAssign)
+Γ ⊢ e₁ ⊕= e₂ : unit
+```
+
+## Functions and calls
+
+```
+Γ′ = Γ, ᾱ, x₁ :mut A₁, …, xₙ :mut Aₙ      the xᵢ distinct      Γ′ ⊢ Aᵢ ok    Γ′ ⊢ B ok
+Θ; Γ′; R = B; L = ∅ ⊢ body : B
+──────────────────────────────────────────────────────────────────────────── (T-Func)
+Γ ⊢ func<ᾱ>(x₁ : A₁, …, xₙ : Aₙ) : B body : A₁ → … → Aₙ → B
+```
+
+- With no parameters (n = 0), the type is `unit → B`.
+- An unannotated parameter or return type is a type the rule may choose; in
+  practice, inference picks it.
+- The body's value is the return value (K2). A body ending in `return e;` has
+  type never and fits B by T-Never.
+- `L = ∅`: `break` and `continue` can't cross into an enclosing function.
+- In layer 2, a bound `T : X` on a type parameter is an error: bounds need
+  traits (layer 3). Inside the body, values of type α can only be moved,
+  copied, stored, passed, pointed to and matched. No operators apply to them.
+- Variables from enclosing scopes are visible in the body, which is how
+  closures capture them (C1–C4). The ownership effects of capturing belong
+  to layer 4.
+
+```
+Γ ⊢ e₀ : τ₁ → τ₂    Γ ⊢ e₁ : τ₁                Γ ⊢ e₀ : unit → τ
+──────────────────────────────── (T-App)      ────────────────── (T-App0)
+Γ ⊢ e₀(e₁) : τ₂                                Γ ⊢ e₀() : τ
+
+e₀(e₁, e₂, …, eₖ)  is checked as  e₀(e₁)(e₂)…(eₖ)        (T-AppN, K1)
+```
+
+## Statements
+
+```
+Γ ⊢ e : τ
+──────────────────── (T-ExprStmt, V1)
+Γ ⊢ e; : τ ⊣ Γ
+
+Γ ⊢ A ok    Γ ⊢ e : A    x ≠ _
+──────────────────────────────────────────── (T-Let)
+Γ ⊢ let x : A = e; : unit ⊣ Γ, x :mut A
+
+Γ ⊢ A ok    Γ ⊢ e : A    x ≠ _
+──────────────────────────────────────────── (T-LetConst, M1)
+Γ ⊢ let const x : A = e; : unit ⊣ Γ, x :const A
+
+Γ ⊢ A ok
+──────────────────────────────────── (T-LetUninit)
+Γ ⊢ let x : A; : unit ⊣ Γ, x :mut A
+
+Γ ⊢ e : τ
+────────────────────────────── (T-LetDiscard, V10)
+Γ ⊢ let _ = e; : unit ⊣ Γ
+
+e = func<ᾱ>(…) …   (ᾱ non-empty)    Γ, x :const τ ⊢ e : τ    ᾱ not free in Γ
+──────────────────────────────────────────────────────────────────────────── (T-LetGen)
+Γ ⊢ let x = e; : unit ⊣ Γ, x :const ∀ᾱ. τ
+```
+
+Notes:
+- An omitted annotation `A` is chosen by inference. `let x;` with neither an
+  annotation nor an initializer takes its type from later assignments.
+- `let const` requires an initializer.
+- Later `let`s with the same name shadow earlier ones (K5).
+- That a variable is initialized before use is checked in layer 4.
+- Recursion (T-LetRec): when e is a `func` expression, x is also in scope
+  inside e, at the same type, monomorphic within its own body (no
+  polymorphic recursion).
+- A generic binding is implicitly const: P-Var requires a non-generic type,
+  so it can't be assigned.
+
+```
+───────────────────────────── (T-TypeDecl)     ────────────────────────── (T-Label)
+Γ ⊢ type N = …; : unit ⊣ Γ                     Γ ⊢ label ℓ: : unit ⊣ Γ
+
+Γ = Γ₀    Γᵢ₋₁ ⊢ sᵢ : τᵢ ⊣ Γᵢ  for i = 1…n
+──────────────────────────────────────────── (T-Block, V2)
+Γ ⊢ { s₁ … sₙ } : τₙ ⊣ Γ          ({ } : unit)
+
+the same premises, and τᵢ = never for some i < n
+──────────────────────────────────────────────── (T-BlockDiverge)
+Γ ⊢ { s₁ … sₙ } : never ⊣ Γ
+```
+
+The output context of a block is the outer Γ: its `let`s end at `}`.
+Statements after a never-typed statement are unreachable; that deserves a
+warning, not an error.
+
+```
+R ≠ ·    Γ ⊢ e : R                         R = unit
+──────────────────────────── (T-Return)   ──────────────────────────── (T-ReturnUnit)
+Γ ⊢ return e; : never ⊣ Γ                 Γ ⊢ return; : never ⊣ Γ
+
+L says "inside a loop"    (ℓ ∈ L if a label is given)
+────────────────────────────────────────────────────── (T-Break, T-Continue)
+Γ ⊢ break [ℓ]; : never ⊣ Γ        Γ ⊢ continue [ℓ]; : never ⊣ Γ
+
+ℓ is a label in the same function, and the K10 conditions hold
+────────────────────────────────────────────────────────────── (T-Goto)
+Γ ⊢ goto ℓ; : never ⊣ Γ
+```
+
+## Conditions
+
+H₀ is the list of header types of the enclosing `if`/`loop`. H is the part of
+that list not yet consumed.
+
+```
+Γ ⊢ e : bool                                  Γ ⊢ e : τ    Γ ⊢ p : τ ⇒ Δ
+──────────────────────── (C-Expr)             ─────────────────────────── (C-Is)
+Γ; H₀; H ⊢ e ⇒ ∅ ⊣ H                          Γ; H₀; H ⊢ e is p ⇒ Δ ⊣ H
+
+H = σ · H′    Γ ⊢ e : σ    ⊕ valid at σ by T-Eq or T-Ord
+────────────────────────────────────────────────────────── (C-Half)
+Γ; H₀; H ⊢ ⊕ e ⇒ ∅ ⊣ H′
+
+H = σ · H′    Γ ⊢ p : σ ⇒ Δ
+────────────────────────────── (C-IsHalf)
+Γ; H₀; H ⊢ is p ⇒ Δ ⊣ H′
+```
+
+When H is empty, C-Half and C-IsHalf can't apply. That is the "more
+half-conditions than headers" error from the README.
+
+```
+H₀ = σ₁ … σⱼ    Γ ⊢ f : σ₁ → … → σₘ → ρ    m ≤ j    ρ not a function type
+[ ρ = bool ]   or   [ Γ ⊢ e : ρ    ⊕ valid at ρ ]
+───────────────────────────────────────────────────────────────────────── (C-PassAll)
+Γ; H₀; H ⊢ [] f [⊕ e] ⇒ ∅ ⊣ H
+
+Γ ⊢ f(e₁, …, eₙ) : ρ    [ ρ = bool ]  or  [ Γ ⊢ e : ρ    ⊕ valid at ρ ]
+───────────────────────────────────────────────────────────────────────── (C-Exact)
+Γ; H₀; H ⊢ [e₁, …, eₙ] f [⊕ e] ⇒ ∅ ⊣ H
+```
+
+C-PassAll passes the first m headers, and m may be less than the number of
+headers. Neither form consumes headers.
+
+```
+Γ; H₀; H ⊢ c₁ ⇒ Δ₁ ⊣ H₁    Γ, Δ₁; H₀; H₁ ⊢ c₂ ⇒ Δ₂ ⊣ H₂    dom Δ₁ ∩ dom Δ₂ = ∅
+────────────────────────────────────────────────────────────────────────────── (C-And)
+Γ; H₀; H ⊢ c₁ and c₂ ⇒ Δ₁, Δ₂ ⊣ H₂
+
+Γ; H₀; H ⊢ c₁ ⇒ Δ ⊣ H′    Γ; H₀; H ⊢ c₂ ⇒ Δ ⊣ H′
+──────────────────────────────────────────────────── (C-Or, K4)
+Γ; H₀; H ⊢ c₁ or c₂ ⇒ Δ ⊣ H′
+
+Γ; H₀; H ⊢ c ⇒ Δ ⊣ H′
+──────────────────────── (C-Group)
+Γ; H₀; H ⊢ (c) ⇒ Δ ⊣ H′
+```
+
+In C-Or, both sides must produce the same Δ (the same names with the same
+types) and the same H′.
+
+## `if`
+
+```
+Γ ⊢ e : bool    Γ ⊢ s : τ ⊣ _
+────────────────────────────── (T-IfShort, V6)
+Γ ⊢ if e => s endif : unit
+
+Γ ⊢ e : bool    Γ ⊢ s₁ : τ ⊣ _    Γ ⊢ s₂ : τ ⊣ _
+───────────────────────────────────────────────── (T-IfShortElse, V5, V7)
+Γ ⊢ if e => s₁ else => s₂ endif : τ
+
+Γ ⊢ e : σ    Γ ⊢ p : σ ⇒ Δ    Γ, Δ ⊢ s₁ : τ ⊣ _    [ Γ ⊢ s₂ : τ ⊣ _ ]
+───────────────────────────────────────────────────────────────────── (T-IfShortIs)
+Γ ⊢ if e is p => s₁ [else => s₂] endif : τ′
+```
+
+Here τ′ = τ if there is an `else` or p is irrefutable (`_` or a binding), and
+unit otherwise.
+
+```
+Γ ⊢ hᵢ : σᵢ  for each header       H₀ = σ₁ … σⱼ
+for each clause k:   Γ; H₀; H₀ ⊢ cₖ ⇒ Δₖ ⊣ _      Γ, Δₖ ⊢ sₖ : τ ⊣ _
+[ Γ ⊢ s_else : τ ⊣ _ ]
+──────────────────────────────────────────────────────────────────── (T-IfFull)
+Γ ⊢ if h₁, …, hⱼ  when c₁ => s₁ … [else => s_else] endif : τ′
+```
+
+Here τ′ = τ if there is an `else` or the clauses are exhaustive, and no clause
+uses `all` (K16). Otherwise τ′ is unit, and then the clause bodies may have
+different types. When τ′ = τ, every body must have type τ: a mismatch is an
+error (V7), with never fitting anywhere (T-Never). Each clause starts from the
+full header list H₀.
+
+## `loop`
+
+```
+the condition parts are checked as for if (C-rules and T-IfShortIs)
+each body:  Θ; Γ, Δₖ; R; L′ ⊢ sₖ : τₖ ⊣ _      (τₖ unconstrained)
+L′ = L plus "inside a loop", plus ℓ if the loop is labeled
+────────────────────────────────────────────────────────────── (T-Loop, V8, K11)
+Γ ⊢ loop … endloop : unit
+```
+
+The `else` body of a loop is checked with L, not L′: it is not inside the
+loop.
+
+## Patterns
+
+```
+────────────────── (P-Wild)        x resolves to no case (binding)
+Γ ⊢ _ : τ ⇒ ∅                      ──────────────────────────── (P-Bind)
+                                   Γ ⊢ x : τ ⇒ x :mut τ
+
+Γ ⊢ lit : τ  by the literal rules
+─────────────────────────────────── (P-Lit)
+Γ ⊢ lit : τ ⇒ ∅
+
+Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     Γ ⊢ pᵢ : Aᵢ[σ̄/ᾱ] ⇒ Δᵢ     the dom Δᵢ disjoint
+─────────────────────────────────────────────────────────────────────────────────── (P-Ctor)
+Γ ⊢ C(p₁, …, pₖ) : N<σ̄> ⇒ Δ₁, …, Δₖ           (k = 0: written C, binds nothing)
+
+Θ(N) = enum { …, C, … }
+───────────────────────── (P-Enum)
+Γ ⊢ N::C : N ⇒ ∅
+
+Γ ⊢ p : τ ⇒ Δ    p a constructor or enum pattern
+───────────────────────────────────────────────────── (P-Ptr, K9)
+Γ ⊢ p : *τ ⇒ *Δ          Γ ⊢ p : const *τ ⇒ const *Δ
+```
+
+Notes:
+- `*Δ` turns every binding `x : A` in Δ into `x : *A`, and `const *Δ` into
+  `x : const *A`. The resulting pointers are borrowing values from the
+  subject's owner (layer 4).
+- In P-Lit, a string literal pattern matches only `str`, and `null` only
+  pointer types.
+- Whether a bare name is a binding or a nullary case is decided by name
+  resolution (grammar §8a).
+- A *refutable* pattern is any pattern except `_` and bindings.
+
+## Error-handling operators (layer 2)
+
+```
+Γ ⊢ e : option<τ>    R = option<ρ>            Γ ⊢ e : result<τ, ε>    R = result<ρ, ε>
+──────────────────────────────── (T-TryOpt)   ─────────────────────────────────────── (T-TryRes)
+Γ ⊢ e? : τ                                     Γ ⊢ e? : τ
+
+Γ ⊢ e : option<τ>  or  result<τ, ε>    Γ ⊢ d : τ          Γ ⊢ e : option<τ>  or  result<τ, ε>
+────────────────────────────────────────── (T-Coalesce)  ──────────────────────────────────── (T-Unwrap)
+Γ ⊢ e ?? d : τ                                            Γ ⊢ e!! : τ
+```
+
+The error type ε must be identical on both sides of T-TryRes; there is no
+conversion between error types.
+
+## Struct literals
+
+```
+Θ(N) = struct<ᾱ> { f₁ : A₁ [= d₁], …, fₙ : Aₙ [= dₙ] }
+the given fields g₁…gₖ are distinct and include every field without a default
+Γ ⊢ eᵢ : (type of gᵢ)[σ̄/ᾱ]
+─────────────────────────────────────────────────────────────────────────────── (T-Struct)
+Γ ⊢ N::<σ̄> { g₁ : e₁, …, gₖ : eₖ } : N<σ̄>
+```
+
+Without a turbofish, σ̄ is inferred.
+
+## Module
+
+```
+Θ = all type declarations of the module      each declaration is well formed      WF-Size holds
+Γ_rec = every module-level  let x = func…  binding, each with its type (K7)
+the statements are checked in order, starting from Γ_rec, with R = ·
+──────────────────────────────────────────────────────────────────────────── (T-Module)
+⊢ module ok
+```
+
+## Inference algorithm
+
+The rules above say which types are correct. This is how the checker finds
+them:
+
+1. **Bidirectional checking with unification.** When the expected type is
+   known (an annotation, a function parameter, an assignment target, a return
+   type, a sibling branch), the expression is *checked* against it, and
+   T-Const and T-Never are applied there. Otherwise its type is *inferred*.
+   Unknown types become unification variables.
+2. **Literal variables.** An integer literal gets an integer variable that
+   can only be solved to some ι and defaults to `u32` (L1). A negative
+   literal's variable only accepts signed types and defaults to `i32` (L5).
+   A float literal's variable defaults to `f64` (L3). `[]` and `null` get
+   ordinary variables for the element or pointee type.
+3. **Scope of solving.** Constraints are solved per module-level function
+   group (K7) and per module-level statement. Defaults are applied last.
+   Any other variable still unsolved at that point is an error ("type
+   annotation needed").
+4. **No automatic generalization** (K3). Only T-LetGen introduces `∀`, and
+   only for explicit `func<ᾱ>`. Instantiation (T-Var) gives fresh variables
+   for ᾱ, or the turbofish types.
+5. **Range checks** (L2, L6) run after defaults are applied.
+6. **Exhaustiveness** (V5, T-IfFull). The clauses are exhaustive if every
+   clause condition is built only from C-IsHalf, C-Half and C-Is joined by
+   `and`, there is no `all`, and the pattern matrix (one column per header)
+   covers every value. The coverage check is the "usefulness" algorithm from
+   Maranget, *Warnings for pattern matching* (JFP 2007). Any other form of
+   condition counts as not exhaustive, so an `else` is needed for a value.
+
+## Not covered by layers 1–2
+
+| Gap | Waits for |
+|-----|-----------|
+| Methods (`s.push(c)`), equality and ordering on structs, `str`, `String`; operators on generic types | Traits (layer 3) |
+| Bounds `T : X`; generic enums | Traits (layer 3) |
+| Initialization before use, moves, borrows, drops, `Copy` | Ownership checker (layer 4) |
+| **Numeric conversions** (`u32` to `i64`, `u8` to `char`, …). Decided 2026-12-05: these are conversion functions provided through the trait system. There is no cast syntax. | Traits (layer 3) |
+| Variadic parameters `..` | FFI design |
+| Constant expressions in array sizes | Later |
+

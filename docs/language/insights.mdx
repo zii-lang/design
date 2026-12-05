@@ -1,0 +1,296 @@
+---
+title: Design insights
+sidebar_position: 6
+---
+
+These are the explanatory notes ("insights") from the design sessions, grouped
+by topic. New ones are appended whenever they come up. Decisions themselves
+are recorded in [Grammar](./grammar.mdx), [Statics](./statics.mdx) and [Error handling](./error-handling.mdx). This file
+explains the reasoning behind them.
+
+## Language semantics in general
+
+*2026-11-29*
+
+- **Safety proofs depend on a few lemmas.** Progress and preservation are
+  proved by induction over typing derivations, and they rely on two lemmas:
+  - *Canonical forms:* a value of type `bool` is either `true` or `false`.
+  - *Substitution:* substituting a well-typed value for a variable keeps the
+    expression well-typed.
+
+  If the design makes one of these lemmas hard to state, the semantics
+  usually has a flaw.
+- **A full proof is optional.** Writing the rules down and then
+  property-testing progress and preservation on random well-typed terms
+  catches most mistakes. A small core calculus can also be mechanized in
+  Lean, Coq or Agda.
+- **Safety is only one property.** Determinism, termination, and memory or
+  effect safety each need their own argument.
+
+## Grammar
+
+*2026-11-29*
+
+- **No production depends on semantic information** (for example, "is this
+  identifier a type?"). This is what allows Racket-style macros later: the
+  parser can read a macro use site before expansion or name resolution. C++
+  violates this rule, which is why its parser needs a symbol table.
+- **The turbofish (`add::<i32>`) does two jobs.** The parser never has to
+  backtrack, and "`<` in expression position always means less-than" holds
+  for macro authors too.
+- **Ownership syntax was left out of the grammar on purpose.** Reference types
+  such as `&T` and `&mut T` are part of the type system, so they should be
+  designed together with the typing rules, not added to the grammar first.
+- **Names in patterns are resolved after parsing.** In `is None`, the parser
+  can't tell a constructor from a new binding named `None`. Like Rust, ZLang
+  builds one name-pattern node and lets name resolution decide. This keeps the
+  parser free of semantic rules.
+- **Longest-match lexing has traps.** Because `?&`, `?|`, `?!` and `!!` are
+  single tokens, `x?&&y` lexes as `?&` `&`, and `!!flag` lexes as one token.
+  Deleting the unused reserved tokens is the cheapest fix (item L3 in
+  [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/PARSER_CONFORMANCE.md)).
+
+## Error handling
+
+*2026-11-29*
+
+- **Panic must be a defined terminal state.** This is what keeps safety
+  provable once `!!` exists. For a proof, "undefined" and "aborts with a known
+  error" are very different: the theorem becomes "value, or steps, or panic",
+  and a program is never stuck.
+
+## Values of statements
+
+*2026-11-29*
+
+- **The "last expression is the value" rule needs a `never` type.** In
+  `when is Ok(x) => x; when is Err(e) => return Err(e);` the second branch
+  produces no value. `never` fits any expected type, so the `if` can still
+  have type `i32`. Rust's `!` type exists for the same reason.
+- **ZLang's `;` does not discard a value; Rust's does.** That is why assignment
+  has type unit (V9). Otherwise `when c => x = 1;` would quietly produce an
+  `i32`.
+- **The statement judgment has an output context (`⊣ Γ′`)** because `let`
+  adds a name for the statements after it. Expressions don't need one, since
+  only patterns can introduce names inside them.
+- **Every discarded value is visible in the source** as `let _ = e;`. When
+  ownership arrives, discarding can mean "free it now", and `let _ =` gives
+  that a clear place in the program.
+- **Unit-typed assignment and V7 support each other.** With V7's strict rule
+  that branches must agree, C-style assignment, where `x = 1` has type `i32`,
+  would make many ordinary `if`s fail to type-check.
+
+## Characters and strings
+
+*2026-11-29*
+
+- **The `str`/`String` split is where ownership first shows up in the types.**
+  Both hold a pointer and a length. The only difference is who frees the
+  buffer, so converting from `str` to `String` is always an explicit copy.
+- **A one-byte `char` keeps `String` a plain array of `char`.** The cost is
+  that `s[i]` gives a byte, not a "character". Rust's 4-byte `char` avoids
+  that, but then its `String` can't be indexed by `char` at all.
+- **A `str` that views a `String` dangles when the `String` grows.**
+  Preventing this is exactly the job of ownership and borrowing.
+
+## Literals
+
+*2026-12-05*
+
+- **Negative literals are a typing rule, not a token.** If the lexer produced
+  `-1` as one token, `a-1` would become `a` followed by `-1`, which is a
+  syntax error. Keeping `-` and `1` separate in the lexer, and typing the AST
+  shape "`-` on a literal" as one negative number, gives `let d = -1;` the
+  type `i32` without changing what `a-1` means.
+- **The range check must see the whole negative number.** `i8` ranges from -128
+  to 127. If `-128` were checked as `-(128 : i8)`, the inner `128` would
+  already be out of range. Rust handles negated literals the same way.
+
+## Views and borrowing
+
+*2026-12-05*
+
+- **"A mutation invalidates every view" is Rust's borrow rule from the other
+  side.** Rust says a value can't be mutated while it is borrowed. ZLang's B2
+  and B4 say a mutation ends every borrow, and that a later use of an ended
+  borrow is the error. For straight-line code both reject the same programs.
+  This is the "non-lexical lifetimes" form of Rust's checker, where a borrow
+  lasts only until its last use.
+- **Compile-time checking forces mutability into function types.** The caller
+  never looks inside the callee, so the only way to know whether `f(&>s)`
+  invalidates views of `s` is for `f`'s parameter type to say "read-only" or
+  "mutable". This is why Rust has both `&T` and `&mut T`.
+- **The run-time alternative has hidden costs.** A version counter would make
+  every `str` larger, add a check to every access, and need a special "no
+  owner" case for string literals.
+
+## Mutability and const
+
+*2026-12-05*
+
+- **`const` must live in the parameter type, not only at the call site.** The
+  caller can't see inside the function, so the signature is the only place
+  that can promise "this won't be modified". `const &>s` at the call site is
+  optional: it just gives a `const *T`, which a mutable pointer converts to
+  implicitly anyway.
+- **"Only the modifying pointer stays valid" (B2) is Rust's `&mut`
+  exclusivity, applied lazily.** Rust forbids a second pointer while a `&mut`
+  exists. ZLang allows it, but every other pointer dies at the first
+  modification, so the same programs are unsafe in both languages.
+- **Converting to `const` is only safe at the outermost level (M6).** Turning
+  `* *T` into `* const *T` would let you store a `const` pointer into a
+  mutable slot and then modify the const data through the original. This
+  is the C/C++ `char**` → `const char**` hole. In type theory it is
+  *variance*: `*T` must be invariant in T as long as you can write through it.
+
+## Lifetimes without annotations
+
+*2026-12-05*
+
+- **"The result borrows from every argument" is sound and needs no syntax.**
+  Rust infers a result's lifetime only when there is exactly one reference
+  input, and asks for an annotation otherwise. ZLang always picks the safest
+  answer instead of asking. The price is false alarms when the result really
+  comes from only one argument, and those can be relaxed later with an
+  optional annotation.
+- **A struct holding a pointer is a borrower, not a keeper.** Without a
+  garbage collector or reference counting, a struct can't keep its target
+  alive. The dependency runs the other way: the target's owner decides how
+  long the struct is valid. Rust's `struct Foo<'a>` says the same thing
+  explicitly.
+- **One idea covers all of borrowing.** Pointers, views, structs holding them,
+  and function results are all "borrowing values" with a set of owners they
+  depend on. Each rule (B, F, D) is just a way of computing that set.
+
+## Moves
+
+*2026-12-05*
+
+- **Copy vs move can be decided from a type's structure.** A type that owns
+  nothing can be copied bit for bit safely. Copying a type that owns heap
+  memory would free that memory twice. Rust uses an explicit `Copy` trait for
+  this; deciding it structurally avoids the annotation.
+- **Conditional moves need a runtime drop flag.** If `s` is moved on only one
+  branch, the compiler can't know at the end of scope whether to free it.
+  It keeps a hidden boolean. Rust does exactly this ("drop flags").
+
+## Fields, closures and traits
+
+*2026-12-05*
+
+- **Forbidding moves out of fields keeps every struct whole.** If `p.name`
+  could be moved out, `p` would be partly valid, and the compiler would have
+  to track moves per field and drop the remaining fields one by one. With
+  "clone or view only", a struct is always either fully owned or fully moved.
+- **Move-by-default closures need no capture syntax.** Rust captures by
+  reference by default and needs the `move` keyword for the other case. In
+  ZLang, sharing is spelled with what already exists: capture a pointer
+  (`let p = &>x;`), and D1 turns the closure into a borrower.
+- **A closure that copies a counter changes only its copy.** `func() { n += 1; }`
+  increments the closure's own `n`. This is a common surprise for
+  people coming from C# or JavaScript, where closures share the variable.
+- **`Copy` and `Drop` exclude each other.** If a type has cleanup code,
+  copying it bit for bit would run that cleanup twice, for example closing a
+  file twice. That is why Rust forbids implementing both, and why deriving
+  `Copy` automatically is safe only for types without `Drop`.
+
+## Trait design: what to read
+
+*2026-12-05*
+
+- **A trait design is three separate choices.**
+  1. *Nominal or structural:* does a type satisfy a trait because it says
+     so (Rust, Haskell, Swift), or because it happens to have the right
+     methods (Go, C++ concepts)?
+  2. *Coherence:* can there be two implementations of the same trait for the
+     same type, and who is allowed to write one?
+  3. *Dispatch:* is the implementation chosen at compile time (copying the
+     code per type) or passed at run time (a table of functions)?
+
+  The generics blog post already names both answers to the third choice:
+  monomorphization and dictionary passing.
+
+Reading list, roughly in order:
+
+| Source | Why it is relevant |
+|--------|--------------------|
+| Wadler & Blott, *How to make ad-hoc polymorphism less ad hoc* (POPL 1989) | Where type classes come from. Defines dictionary passing: a bound `T : Additive` becomes a hidden argument holding the functions. |
+| Peyton Jones, Jones & Meijer, *Type classes: an exploration of the design space* (Haskell Workshop 1997) | Lists the design choices (multi-parameter classes, overlapping instances, …) and what each one breaks. |
+| Swift *Generics Manifesto* (`docs/GenericsManifesto.md` in the Swift repository), and Pestov & McCall, *Implementing Swift Generics* (LLVM Dev Meeting 2017) | Swift compiles generics both ways: shared code with run-time witness tables, plus specialization as an optimization. This is the most relevant guide to monomorphization vs dictionary passing. |
+| Carbon language, generics design docs (`docs/design/generics/` in the carbon-lang repository) | A recent, fully written-down design with its rationale: explicit impls, coherence rules, and checked generics. Close to what ZLang needs. |
+| Griesemer et al., *Featherweight Go* (OOPSLA 2020) | A small formal core of Go interfaces and generics, with typing rules and a soundness proof. A model for writing ZLang's own trait rules. |
+| Bottu, Xie, Marntirosian & Schrijvers, *Coherence of type class resolution* (ICFP 2019) | Why coherence matters for correctness, stated formally. |
+| Oliveira, Moors & Odersky, *Type classes as objects and implicits* (OOPSLA 2010) | Scala's approach, where implementations are ordinary values chosen by scope. Useful as a contrast. |
+| White, Bour & Yallop, *Modular implicits* (ML Workshop 2014) | The same idea built on OCaml's module system. |
+| Hylo language (hylo-lang.org) and Racordon et al., *Implementation strategies for mutable value semantics* (Journal of Object Technology, 2022) | Traits combined with ownership **without lifetime annotations**, which is the same goal as ZLang's F1. Worth reading for the ownership rules as well as the traits. |
+
+## Where rules live
+
+*2026-12-05*
+
+- **"Inference rule" is a notation, not a phase.** Premises above a line and a
+  conclusion below are used for typing rules (`Γ ⊢ e : τ`, in [Statics](./statics.mdx))
+  and for evaluation rules (`e ⟶ e′` or `e ⇓ v`, in `DYNAMICS.md`). The
+  judgment a rule concludes decides which file it belongs in.
+- **"Type inference" and "inference rules" share a word, not a meaning.** The
+  typing rules say which types are *correct*. Type inference is an algorithm
+  that *finds* types the programmer didn't write, such as `let x = 1` getting
+  `u32`. Both belong to the statics, but they should be separate parts.
+- **Safety connects both files, so it gets its own.** "If the typing rules
+  accept e, the evaluation rules never get stuck on e" refers to both sets of
+  rules. That is why `SAFETY.md` sits next to [Statics](./statics.mdx) and `DYNAMICS.md`
+  instead of inside either.
+
+## Layering the statics
+
+*2026-12-05*
+
+- **Type checking comes before ownership checking, and has to.** The ownership
+  rules ask questions about types ("is this type `Copy`?", "is this a
+  borrowing value?"), so they need an already-typed program. Rust's borrow
+  checker runs on MIR, a typed and simplified form of the program, never on
+  the raw syntax tree. This is why the core typing rules can be written
+  before traits and the ownership algorithm are designed.
+
+## Writing the typing rules
+
+*2026-12-05*
+
+- **Treating `never` as a conversion removes the need for a "join".** With
+  the rule "never converts to any type" (T-Never), the branch rule can simply
+  require every branch to have type τ. A `return` branch fits automatically,
+  with no separate "least common type" computation.
+- **No automatic generalization means no value restriction.** ML infers
+  generic types for any `let`, which is unsound with mutable references (a
+  "generic" empty list stored in a reference could be used at two types),
+  so ML adds the *value restriction*. ZLang generalizes only explicit
+  `func<T>` bindings, which are values by construction, so the problem cannot
+  arise.
+- **Currying and default parameters conflict.** If `f(x)` can mean partial
+  application, it can't also mean "use the default for the second
+  parameter". Every language picks one: OCaml has currying and labeled
+  optional arguments with complicated rules; Python has defaults but no
+  currying.
+- **A typing judgment can carry a queue.** The header-consuming conditions
+  are typed with an input list H of unconsumed header types and an output
+  list H′. That is the same technique used for linear and session types,
+  where a judgment tracks resources that each use consumes.
+
+## Mechanizing the rules
+
+*2026-12-05*
+
+- **Safety can't be proven before the dynamics exist.** Progress and
+  preservation are statements about the typing rules and the evaluation rules
+  together, so the statics alone are not enough to prove anything.
+- **Mechanize a small core early, and grow it with the language.** Proofs
+  break whenever a rule changes, so proving the whole language while traits
+  are still undecided means proving it twice. A small core (integers, `let`,
+  functions, `if`, one variant type) is stable enough and still catches most
+  mistakes in the rules.
+- **Ownership proofs are research-level.** Proving borrowing safe took
+  RustBelt years, using the Iris separation logic in Coq. Until then, testing
+  the ownership checker against random programs is the practical alternative.
+- **Lean's advantage is being executable.** The same Lean model can run as a
+  reference interpreter and type checker, so compiler tests can compare
+  against something that has been proven correct.

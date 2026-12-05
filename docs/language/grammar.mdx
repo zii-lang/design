@@ -1,0 +1,477 @@
+---
+title: Grammar
+sidebar_position: 2
+---
+
+The normative syntax of Z (ZLang). The notation, status tags and disambiguation rules are explained in the comments of the grammar itself. Differences between this grammar and the current Zaban parser are tracked in the [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/parser conformance list (Zaban repo)).
+
+```text
+(* =========================================================================
+   ZLang (ziilang) grammar — syntactic source of truth.
+
+   Notation
+     a ::= b        production
+     "x"            terminal (keyword or punctuation); TOKEN names refer to
+                    lexical tokens defined in section 1
+     [ x ]          optional
+     ( x )*         zero or more
+     ( x )+         one or more
+     x | y          alternative
+
+   Status tags (in comments)
+     (* code *)      implemented by the parser today (bugs aside)
+     (* docs *)      documented in the Zaban AST README or docs/_posts, not parsed yet
+     (* proposed *)  not backed by code or docs; needs to be confirmed
+
+   Divergences between this file and the parser are tracked in
+   parser conformance list (Zaban repo), which sits next to this file.
+
+   Design constraints that apply to the whole grammar:
+     - Context-free and parseable by recursive descent with bounded lookahead.
+       The two places that need more lookahead are listed under
+       "Disambiguation" at the end.
+     - Every construct starts with a distinct token, so a future Racket-style
+       macro expander can run before full parsing (see section 9).
+   ========================================================================= *)
+
+
+(* =========================================================================
+   1. Lexical grammar
+   ========================================================================= *)
+
+(* Whitespace and comments separate tokens and are otherwise discarded.
+   Block comments do not nest. *)
+line_comment    ::= "//" ( any_char_except_newline )*
+block_comment   ::= "/*" ( any_char )* "*/"
+
+IDENTIFIER      ::= ident_start ( ident_continue )*      (* minus keywords *)
+ident_start     ::= "_" | ascii_letter
+ident_continue  ::= ident_start | digit
+
+keyword ::= "null" | "true" | "false"
+          | "let" | "const" | "type" | "func" | "return"
+          | "struct" | "enum" | "vari"
+          | "if" | "endif" | "loop" | "endloop"
+          | "when" | "all" | "else" | "and" | "or" | "is"
+          | "break" | "continue" | "goto" | "label"
+
+NUMERIC         ::= decimal | hex | octal | binary | float
+decimal         ::= digit ( digit )*
+hex             ::= "0" ( "x" | "X" ) hex_digit ( hex_digit )*
+octal           ::= "0" ( "o" | "O" ) oct_digit ( oct_digit )*
+binary          ::= "0" ( "b" | "B" ) bin_digit ( bin_digit )*
+float           ::= ( decimal "." ( digit )* | "." digit ( digit )* )
+                    [ exponent ]
+                  | decimal exponent
+exponent        ::= ( "e" | "E" ) [ "+" | "-" ] digit ( digit )*
+
+STRING          ::= '"' ( str_char | escape )* '"'
+CHAR            ::= "'" ( str_char | escape ) "'"
+escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
+(* STRING has type `str` and CHAR has type `char` (Statics page, rules S1 and
+   S2). The rule that a CHAR holds exactly one byte, so `'é'` is rejected, is
+   a static check, not a lexical one. *)
+
+(* Punctuation and operators, longest match first: *)
+(*   + - * / % | & = ! ~ ^                                                  *)
+(*   ( ) [ ] { } . .. , : :: ;                                              *)
+(*   ++ -- && || &> *>                                                      *)
+(*   < <= << > >= >> == !=                                                  *)
+(*   += -= *= /= %= &= |= ^= <<= >>=                                        *)
+(*   -> =>                                                                  *)
+(*   ?  ??  !!                         (error handling, sections 7 and 8)   *)
+(*
+   Reserved tokens: the lexer produces these but no production uses them
+   yet. They are kept for future features and must not be reused casually:
+     :=  ?&  ?|  ?!                  (conditional-expression operators)
+     @   @@  @:                      (meta / macro forms, see section 9)
+     #                               (preprocessor, see below)
+
+   Longest-match hazard: because `?&`, `?|`, `?!` and `!!` are single
+   tokens, `x?&&y` lexes as `?&` `&`, `x?!=y` as `?!` `=`, and `!!flag` as
+   one `!!` token. The parser must split these tokens where the grammar
+   expects `?` or `!` followed by another operator (parser conformance list (Zaban repo),
+   item L3).
+*)
+
+(* Preprocessing runs before parsing and is not part of this grammar:
+     "#" "if" ... ( "#" "elif" ... )* [ "#" "else" ... ] "#" "end"     *)
+
+
+(* =========================================================================
+   2. Module and statements
+   ========================================================================= *)
+
+module          ::= ( statement )* EOF
+
+statement       ::= declaration ";"
+                  | block
+                  | label_stmt
+                  | break_stmt
+                  | continue_stmt
+                  | goto_stmt
+                  | return_stmt
+                  | expression ";"
+
+block           ::= "{" ( statement )* "}"
+
+label_stmt      ::= "label" IDENTIFIER ":"
+break_stmt      ::= "break" [ IDENTIFIER ] ";"
+continue_stmt   ::= "continue" [ IDENTIFIER ] ";"
+goto_stmt       ::= "goto" IDENTIFIER ";"
+return_stmt     ::= "return" [ expression ] ";"
+
+(* `if`/`loop` are expressions, so as statements they need a trailing ";":
+       if a => x; endif;                                                   *)
+
+
+(* =========================================================================
+   3. Declarations
+   ========================================================================= *)
+
+declaration     ::= let_decl | type_decl
+
+let_decl        ::= "let" [ "const" ] IDENTIFIER [ ":" annotation ] [ "=" expression ]
+(* Variables are mutable by default. `let const` makes the variable read-only,
+   and it then needs an initializer (Statics page, rule M1). *)
+
+type_decl       ::= "type" IDENTIFIER [ "=" type_body ]
+type_body       ::= struct_type | enum_type | vari_type | annotation
+(* struct/enum/vari create a new nominal type. Any other annotation makes
+   a transparent alias. Without "=", `type T;` declares an opaque type
+   (Statics page, K6). *)
+
+(* Generic functions put their type parameters on the function expression,
+   never on the `let` (the generics post in the Zaban docs):
+       let add = func<T>(a: T, b: T) : T { return a + b; };              *)
+
+
+(* =========================================================================
+   4. Generics                                                    (* docs *)
+   ========================================================================= *)
+
+generic_params  ::= "<" generic_param ( "," generic_param )* [ "," ] ">"
+generic_param   ::= IDENTIFIER [ ":" bound_list ] [ "=" annotation ]
+bound_list      ::= annotation ( "+" annotation )*               (* proposed *)
+(* Bounds (`T : Additive`) come from the "dictionary passing" part of the
+   generics post. Their meaning is not decided yet; only the syntax is
+   reserved. *)
+
+(* In type positions there is no ambiguity, so arguments follow the name
+   directly:  point<i32>                                                  *)
+generic_args    ::= "<" annotation ( "," annotation )* [ "," ] ">"
+
+(* In expression positions arguments need a turbofish, so that `<` stays the
+   less-than operator:  add::<i32>(1, 2)                                   *)
+turbofish       ::= "::" generic_args
+
+(* Lexer note: in `vec<vec<i32>>` the closing `>>` arrives as one
+   GreaterGreater token (and `>=` / `>>=` similarly). When a generic_args or
+   generic_params list is open, the parser must split such a token. *)
+
+
+(* =========================================================================
+   5. Type annotations
+   ========================================================================= *)
+
+annotation      ::= function_type
+
+(* Right-associative and curried, as in the generics post:
+       T -> T -> T   means   T -> (T -> T)                                *)
+function_type   ::= pointer_type [ "->" function_type ]
+
+pointer_type    ::= [ "const" ] "*" pointer_type
+                  | array_type
+(* `const *T` is a read-only pointer to T, and `*T` a mutable one
+   (Statics page, rule M2). `const` qualifies what can be done through the
+   pointer, not the pointer variable itself, which `let const` covers.
+   `const * *T` is a read-only pointer to a mutable pointer. *)
+
+array_type      ::= atom_type ( "[" expression "]" )*
+(* The size is required, so `T[]` is a syntax error. In layers 1–2 the size
+   must be an integer literal (Statics page, K13). That is a static check, so
+   constant expressions can be allowed later without a grammar change. *)
+
+(* There are no literal types: a STRING is never a type. *)
+atom_type       ::= "(" annotation ")"
+                  | type_name
+                  | ".."                           (* variadic marker *)
+(* struct, enum and vari bodies appear only in type_decl. There are no
+   anonymous struct types (K6). *)
+
+type_name       ::= IDENTIFIER ( "::" IDENTIFIER )* [ generic_args ]
+(* `a::b` type paths are proposed; today the parser accepts only a bare
+   IDENTIFIER. *)
+
+struct_type     ::= "struct" [ generic_params ] "{" [ field_list ] "}"
+field_list      ::= field ( "," field )* [ "," ]
+field           ::= IDENTIFIER ":" annotation [ "=" expression ]
+(* The "=" initializer gives a default value for the field. *)
+
+enum_type       ::= "enum" [ generic_params ] [ ":" annotation ]
+                    "{" [ enum_member ( "," enum_member )* [ "," ] ] "}"
+enum_member     ::= IDENTIFIER [ "=" expression ]
+
+vari_type       ::= "vari" [ generic_params ] [ ":" annotation ]
+                    "{" [ vari_case ( "," vari_case )* [ "," ] ] "}"
+vari_case       ::= IDENTIFIER [ "(" [ payload_list ] ")" ] [ "=" expression ]
+payload_list    ::= payload_field ( "," payload_field )* [ "," ]
+payload_field   ::= IDENTIFIER ":" annotation
+(* Payload field names are documentation only: constructors take their
+   arguments by position, so `color::RGB(1, 2, 3)` (Statics page, T-Ctor). *)
+(* From the generics post:
+       type color = vari<T = i32> : i32 {
+           Red = 0xff0000,
+           RGB(r: T, g: T, b: T),
+       };                                                                  *)
+
+(* Ownership: mutability is expressed with `let const` and `const *T`, and
+   borrowing is checked by the statics (Statics page, rules M1–M5 and B1–B5).
+   Syntax for lifetimes and moves, if any, is still undecided. *)
+
+
+(* =========================================================================
+   6. Parameters
+   ========================================================================= *)
+
+param_list      ::= param ( "," param )* [ "," ]
+param           ::= IDENTIFIER [ ":" annotation ]
+                  | ".." IDENTIFIER                        (* variadic *)
+(* The annotation is optional so that types can be inferred. There are no
+   default values: functions are curried, so `f(x)` is always partial
+   application (Statics page, K1). The variadic form is reserved for FFI and
+   is not covered by the typing rules yet. *)
+
+
+(* =========================================================================
+   7. Expressions
+   =========================================================================
+   Precedence from loosest to tightest (Rust order). Every binary level is
+   LEFT-associative except where noted.
+
+     level  operators                        assoc
+     1      =  op=                           right
+     2      ??                               right
+     3      ||                               left
+     4      &&                               left
+     5      ==  !=  <  <=  >  >=             none
+     6      |                                left
+     7      ^                                left
+     8      &                                left
+     9      <<  >>                           left
+     10     +  -                             left
+     11     *  /  %                          left
+     12     prefix  -  !  ~  ++  --  &>  *>  right (prefix)
+     13     suffix  ++  --  ()  []  .  ::    left (postfix)
+                    ?  !!
+
+   Bitwise operators bind tighter than comparisons, so `x & 1 == 0` means
+   `(x & 1) == 0`. All comparisons share one non-associative level:
+   `a < b < c`, `a == b == c` and `a < b == c` are syntax errors, so
+   parenthesize instead.
+   ========================================================================= *)
+
+expression      ::= assignment
+
+assignment      ::= coalesce [ assign_op assignment ]
+assign_op       ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
+                  | "&=" | "|=" | "^=" | "<<=" | ">>="
+(* Whether the left side is assignable (a place expression) is a static
+   check, not a syntactic one. *)
+
+(* `a ?? b` yields the payload of a if a is Some/Ok, otherwise b. b is
+   evaluated only when needed. *)
+coalesce        ::= logical_or [ "??" coalesce ]
+
+logical_or      ::= logical_and ( "||" logical_and )*
+logical_and     ::= comparison ( "&&" comparison )*
+comparison      ::= bit_or [ comparison_op bit_or ]
+comparison_op   ::= "==" | "!=" | "<" | "<=" | ">" | ">="
+bit_or          ::= bit_xor ( "|" bit_xor )*
+bit_xor         ::= bit_and ( "^" bit_and )*
+bit_and         ::= shift ( "&" shift )*
+shift           ::= additive ( ( "<<" | ">>" ) additive )*
+additive        ::= multiplicative ( ( "+" | "-" ) multiplicative )*
+multiplicative  ::= prefix ( ( "*" | "/" | "%" ) prefix )*
+
+prefix          ::= prefix_op prefix
+                  | "const" "&>" prefix                   (* read-only address-of *)
+                  | postfix
+prefix_op       ::= "-" | "!" | "~" | "++" | "--"
+                  | "&>"                                  (* address-of *)
+                  | "*>"                                  (* dereference *)
+
+postfix         ::= primary ( postfix_op )*
+postfix_op      ::= "++" | "--"
+                  | "?"                                   (* propagate *)
+                  | "!!"                                  (* unwrap or panic *)
+                  | "(" [ arg_list ] ")"                  (* call *)
+                  | "[" expression "]"                    (* index *)
+                  | "." IDENTIFIER                        (* member *)
+                  | "::" IDENTIFIER                       (* path: N::C *)
+                  | turbofish                             (* docs *)
+arg_list        ::= expression ( "," expression )* [ "," ]
+
+primary         ::= literal
+                  | IDENTIFIER
+                  | "(" expression ")"
+                  | function_expr
+                  | if_expr
+                  | loop_expr
+                  | struct_literal
+
+literal         ::= "null" | "true" | "false" | NUMERIC | STRING | CHAR
+                  | array_literal
+array_literal   ::= "[" [ expression ( "," expression )* [ "," ] ] "]"
+(* `[]` is a valid empty array; its element type is left to inference. *)
+
+(* Struct construction. There is no `{ ... }` literal on its own: a bare
+   `{` always starts a block. A struct literal needs a type name first:
+       point::<i32> { x: 1, y: 2, z: 3 }                                  *)
+struct_literal  ::= type_path "{" [ field_init ( "," field_init )* [ "," ] ] "}"
+type_path       ::= IDENTIFIER ( "::" IDENTIFIER )* [ turbofish ]
+field_init      ::= IDENTIFIER ":" expression
+
+function_expr   ::= "func" [ generic_params ] "(" [ param_list ] ")"
+                    [ ":" annotation ] block
+(* The parentheses are required even with no parameters: `func() { }`.
+   The body is always a block. *)
+
+
+(* =========================================================================
+   8. Sentinel conditionals: if / loop
+   =========================================================================
+   Both constructs share one body shape:
+
+     short form:  if a => s; [ else => s; ] endif
+     full form:   if [ h1, h2, ... ] when ... => s; ( when ... )* [ else ... ] endif
+
+   `else` is optional in both forms. See the Zaban AST README for the meaning of
+   headers, `when all`, half-conditions and function conditions.
+   ========================================================================= *)
+
+if_expr         ::= "if"   conditional_body "endif"
+loop_expr       ::= "loop" conditional_body "endloop"
+
+conditional_body ::= short_form | full_form
+
+short_form      ::= expression [ "is" pattern ] "=>" statement [ else_clause ]
+(* With `is`, the body runs only if the value matches, and the pattern's
+   bindings are in scope in the body:
+       if find(xs, k) is Some(i) => use(i); else => miss(); endif;
+       loop it.next() is Some(x) => push(x); endloop;                    *)
+
+full_form       ::= [ header_list ] ( when_clause )+ [ else_clause ]
+header_list     ::= expression ( "," expression )*
+
+when_clause     ::= "when" [ "all" ] condition "=>" statement
+else_clause     ::= "else" "=>" statement
+
+condition       ::= and_condition ( "or" and_condition )*
+and_condition   ::= primary_condition ( "and" primary_condition )*
+
+primary_condition ::= "(" condition ")"
+                    | half_condition
+                    | pattern_condition
+                    | function_condition
+                    | expression [ "is" pattern ]
+
+(* A half-condition compares the next unused header. Its operand is a
+   `bit_or` expression (the operand level of comparison), so it cannot
+   swallow a following comparison or `&&`/`||`. *)
+half_condition  ::= comparison_op bit_or
+
+(* `is p` matches the next unused header against pattern p and consumes
+   it, like a half-condition. `e is p` matches an explicit value and
+   consumes nothing. Bindings are visible in that when clause's body:
+       if r
+           when is Ok(v)  => use(v);
+           when is Err(e) => log(e);
+       endif;                                                             *)
+pattern_condition ::= "is" pattern
+
+(* `[] f`        passes all headers to f
+   `[e1, e2] f`  passes exactly e1, e2 to f
+   Either form may compare the call result:  when [] add == 24 => ...
+   The parenthesized index form `(0, 2) f` from older docs is removed
+   because `(` already starts a grouped condition. *)
+function_condition ::= "[" [ expression ( "," expression )* ] "]" IDENTIFIER
+                       [ comparison_op bit_or ]
+
+
+(* =========================================================================
+   8a. Patterns
+   =========================================================================
+   Patterns appear only after `is`. They destructure `vari` values, including
+   the prelude types option<T> and result<T, E>. Struct patterns,
+   or-patterns and range patterns are not included yet.
+   ========================================================================= *)
+
+pattern         ::= literal_pattern
+                  | name_pattern [ "(" [ pattern_list ] ")" ]
+pattern_list    ::= pattern ( "," pattern )* [ "," ]
+name_pattern    ::= IDENTIFIER ( "::" IDENTIFIER )*
+literal_pattern ::= [ "-" ] NUMERIC | STRING | CHAR | "true" | "false" | "null"
+
+(* Parsing does not decide what a name in a pattern is. The parser builds one
+   name-pattern node, and name resolution decides:
+     - a name followed by "(": a constructor (Some(x), result::Err(e))
+     - a bare name that resolves to a nullary vari case: a constructor (None)
+     - `_`: a wildcard that binds nothing
+     - any other bare name: a new binding
+   Keeping this out of the parser preserves the rule that parsing never
+   needs semantic information (section 9). *)
+
+
+(* =========================================================================
+   9. Reserved for macros (Racket-style)                        (* proposed *)
+   =========================================================================
+   Not specified yet. Constraints this grammar already respects so macros
+   can be added later without breaking changes:
+     - The `@`, `@@` and `@:` tokens are reserved for meta and macro forms.
+       The AST already has a MetaStatement node, and the generics post uses
+       `@:op`.
+     - Every AST node carries a source range. Hygiene will also need each
+       identifier to carry lexical context (scope sets), which belongs in
+       the AST, not the grammar.
+     - No production depends on semantic information (for example "is this
+       identifier a type?"), so macro use sites can be parsed before
+       expansion.
+   ========================================================================= *)
+
+
+(* =========================================================================
+   Disambiguation
+   =========================================================================
+   D-a  Statement start "{": always a block, never a literal.
+
+   D-b  primary_condition starting with "(": parse a grouped condition. If
+        the group contains only a plain expression and the token after ")"
+        continues an expression (a binary or postfix operator), re-parse
+        the whole thing as an expression. So `when (a + 1) == 2` compares
+        `a + 1` with 2, and `when (== 1 or == 2)` is a grouped condition.
+
+   D-c  primary_condition starting with "[": always a function_condition. An
+        array literal at the start of a condition must be parenthesized:
+        `when ([1, 2] == x)`.
+
+   D-d  In conditional_body, after the first expression: "=>" or "is"
+        selects short_form; "," or "when" selects full_form with headers. A body
+        that starts with "when" is full_form without headers.
+
+   D-e  A type_path followed by "{" in expression position is a
+        struct_literal. This is unambiguous because no production puts a
+        block directly after an expression: conditions are separated from
+        their bodies by "=>", and a function's return type is an annotation,
+        not an expression.
+
+   D-f  "?" directly after an operand is postfix propagation; there is no
+        ternary operator. "!!" after an operand is postfix unwrap; "!!" before
+        an operand is two prefix "!" operators.
+
+   D-g  "is" applies to the whole expression before it:
+        `when a + 1 is Some(x)` matches `a + 1`. "is" is not an expression
+        operator: `x is None` is valid only as a condition in if/loop, never
+        as a bool value elsewhere.
+   ========================================================================= *)
+```

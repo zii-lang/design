@@ -1,0 +1,31 @@
+---
+title: Language
+sidebar_position: 1
+---
+
+# Z language design
+
+These pages record the design of the Z language itself (called ZLang in the
+Zaban sources): its syntax, its type system, and the reasoning behind each
+decision. They are the source of truth for language behavior. The compiler
+projects implement what is written here.
+
+| Page | Contents |
+|------|----------|
+| [Grammar](./grammar.mdx) | The normative syntax, in EBNF. |
+| [Statics](./statics.mdx) | Type-system decisions and their explanations: primitive types, mutability, borrowing, ownership, closures, traits. |
+| [Typing rules](./typing-rules.mdx) | The formal typing rules for the core language and generics (layers 1 and 2). |
+| [Error handling](./error-handling.mdx) | `option`, `result`, patterns and the `?`, `??` and `!!` operators. |
+| [Insights](./insights.mdx) | Explanatory notes collected during the design sessions. |
+
+## How the design is layered
+
+| Layer | Contents | Status |
+|-------|----------|--------|
+| 1 | Core typing: literals, variables, functions, control flow, patterns | Rules written |
+| 2 | Generics, `option`, `result`, error operators | Rules written |
+| 3 | Traits: `Copy`, `Clone`, `Drop`, conversions, operators, bounds, methods | Design pending |
+| 4 | Ownership checking: moves, borrows, drops | Rules decided, algorithm pending |
+
+The dynamics (evaluation rules) and the safety argument connecting them to the
+statics are not written yet.

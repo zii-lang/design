@@ -169,7 +169,9 @@ explains the reasoning behind them.
 - **Copy vs move can be decided from a type's structure.** A type that owns
   nothing can be copied bit for bit safely. Copying a type that owns heap
   memory would free that memory twice. Rust uses an explicit `Copy` trait for
-  this; deciding it structurally avoids the annotation.
+  this; deciding it structurally avoids the annotation. Revised 2026-12-07:
+  the safety half is R6, and the no-annotation half is superseded. See
+  "Copy and coherence".
 - **Conditional moves need a runtime drop flag.** If `s` is moved on only one
   branch, the compiler can't know at the end of scope whether to free it.
   It keeps a hidden boolean. Rust does exactly this ("drop flags").
@@ -192,7 +194,8 @@ explains the reasoning behind them.
 - **`Copy` and `Drop` exclude each other.** If a type has cleanup code,
   copying it bit for bit would run that cleanup twice, for example closing a
   file twice. That is why Rust forbids implementing both, and why deriving
-  `Copy` automatically is safe only for types without `Drop`.
+  `Copy` automatically is safe only for types without `Drop`. The automatic
+  half was superseded on 2026-12-07; the exclusion of `Copy` and `Drop` is R6.
 
 ## Trait design: what to read
 
@@ -208,7 +211,10 @@ explains the reasoning behind them.
      code per type) or passed at run time (a table of functions)?
 
   The generics blog post already names both answers to the third choice:
-  monomorphization and dictionary passing.
+  monomorphization and dictionary passing. Decided on 2026-12-07: choice 1
+  is nominal, an `enforce` block (see "Trait syntax"); choice 2 is the
+  orphan check plus the overlap check; choice 3 is monomorphization
+  (R3–R5).
 
 Reading list, roughly in order:
 
@@ -223,6 +229,61 @@ Reading list, roughly in order:
 | Oliveira, Moors & Odersky, *Type classes as objects and implicits* (OOPSLA 2010) | Scala's approach, where implementations are ordinary values chosen by scope. Useful as a contrast. |
 | White, Bour & Yallop, *Modular implicits* (ML Workshop 2014) | The same idea built on OCaml's module system. |
 | Hylo language (hylo-lang.org) and Racordon et al., *Implementation strategies for mutable value semantics* (Journal of Object Technology, 2022) | Traits combined with ownership **without lifetime annotations**, which is the same goal as ZLang's F1. Worth reading for the ownership rules as well as the traits. |
+
+## Trait syntax
+
+*2026-12-07*
+
+- **`enforce` names the implementation.** A `trait` block lists signatures
+  for one type parameter. An `enforce Name for Type` block fills those
+  signatures in for that type. The second keyword is `enforce`, chosen so
+  the feature is not spelled with Rust's `impl`. `trait` stays, because bounds
+  were already written `T : Num`. The same day, R3 decided the compiler
+  monomorphizes from that block. An earlier sentence in this note said the
+  block is passed as a runtime argument; that sentence is superseded.
+- **Satisfying a trait is nominal.** The `enforce` block is what puts a type
+  in the trait. A type that happens to have functions of the same names is
+  not in the trait.
+- **`Copy` as a purely structural rule was superseded the same day.** This
+  note first said there is no `enforce Copy for i32`. R6 replaces it: `Copy`
+  is a prelude marker the defining module opts into, and the compiler rejects
+  an `enforce` that is not bitwise-safe. See "Copy and coherence".
+
+## Self
+
+*2026-12-07*
+
+- **The type of `self` is the mode.** `self: T` copies or moves the receiver.
+  `self: const *T` and `self: *T` borrow it, and `t.add(b)` inserts `&>`.
+  `Clone` uses the read-only form, so `s.clone()` does not consume `s`.
+- **A field wins over a trait method of the same name.** `t.add` is the field
+  when the type has one. Two traits that both define `add` still need a
+  qualified spelling; that spelling is not decided.
+- **`+` is still a token.** `t.add(b)` names the function. Primitive
+  `i32 + i32` stays a builtin, so the body of `i32`'s `add` can be
+  `self + b`. Generic `a + b` under `T : Num` is not yet a call to `add`.
+
+## Copy and coherence
+
+*2026-12-07*
+
+- **Copy is an API choice on top of a safety check.** A struct of two `i32`s
+  may be a coordinate or a unique token. O4 as of 2026-12-05 copied both.
+  The defining module now writes `enforce Copy` when copying is part of the
+  type's meaning. The compiler still rejects that `enforce` when a field is
+  not `Copy` or the type enforces `Drop`, which is what keeps a bitwise copy
+  from freeing owned memory twice.
+- **The orphan rule makes `Copy` part of the defining module.** Downstream
+  code cannot add `Copy` to a type it did not define, and it cannot enforce
+  `Copy` for `String`. The local type is the type after `for`. `pair` qualifies.
+  `Vec<pair>` does not, when `Vec` is defined elsewhere.
+- **Overlap is what makes monomorphization pick one body.** Two `enforce`
+  blocks that can cover one common type are an error, so a bound `T : Num`
+  has one body to specialize.
+- **`String` is protected by `Drop`, and a raw pointer is not.** The prelude
+  enforces `Drop` for `String`, so R6 rejects `Copy` for it. A user struct
+  of a pointer, a length and a capacity can still enforce `Copy` if it never
+  enforces `Drop`. The type system cannot see ownership hidden in `*T`.
 
 ## Where rules live
 

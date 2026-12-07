@@ -632,9 +632,9 @@ them:
 
 | Gap | Waits for |
 |-----|-----------|
-| Methods (`s.push(c)`), equality and ordering on structs, `str`, `String`; operators on generic types | Traits (layer 3) |
+| Method-call spelling is R8. The formal typing rule is still unwritten. Equality and ordering on structs, `str`, `String`. How `+` selects a signature, and a qualified call when two traits share a name | Traits (layer 3) |
 | Bounds `T : X`; generic enums | Traits (layer 3) |
-| Initialization before use, moves, borrows, drops, `Copy` | Ownership checker (layer 4) |
+| Initialization before use, moves, borrows, drops. `Copy` itself is R6 | Ownership checker (layer 4) |
 | **Numeric conversions** (`u32` to `i64`, `u8` to `char`, …). Decided 2026-12-05: these are conversion functions provided through the trait system. There is no cast syntax. | Traits (layer 3) |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |

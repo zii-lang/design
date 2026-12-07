@@ -212,13 +212,13 @@ annotation.
 | O1 | Each owned value has exactly one owner. `let t = s;`, passing `s` as an argument, returning it, or storing it in a field **moves** it, and the new place becomes the owner. |
 | O2 | A variable whose value was moved out can't be used until it is assigned again. This is checked at compile time. |
 | O3 | When an owner goes out of scope, its value is dropped. A moved-from variable is not dropped. Assigning to an owner drops its old value first. `let _ = e;` drops immediately (V10). |
-| O4 | Only types that own something move. A type is *copied* instead if it owns nothing: numbers, `bool`, `char`, pointers, `str`, and structs or arrays made only of these. `String` and any struct or array containing an owning type move. This is decided from the type's structure, with no annotation. |
+| O4 | A value is copied instead of moved exactly when its type enforces the prelude trait `Copy` (R6). `let b = a` is that copy. Revised 2026-12-07. The 2026-12-05 rule, which copied every type that owned nothing and took no annotation, is superseded. The safety half remains in R6. |
 | O5 | A move counts as a modification for B2: moving `s` invalidates every pointer and view derived from `s`. |
 | O6 | If a variable is moved on only some paths (`if c => let t = s; endif;`), it can't be used afterwards. Whether to drop it at end of scope is decided at run time with a hidden flag. |
 
 ```z
 let a : i32 = 1;
-let b = a;              // copy (O4): a is still usable
+let b = a;              // copy (O4): the prelude enforces Copy for i32
 
 let s : String = String::from("hi");
 let v = s.view();
@@ -253,30 +253,95 @@ g();
 print(n);                              // prints 0
 ```
 
-## Traits (required, design pending)
+## Traits (methods decided 2026-12-07)
 
 Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 
 | Trait | Purpose |
 |-------|---------|
-| `Copy` | Values of the type are copied instead of moved (O4). |
-| `Clone` | Explicit deep copy, `x.clone()`. Needed for O7 and for workarounds to F1. |
-| `Drop` | Custom cleanup when a value is dropped (O3), such as closing a file. |
+| `Copy` | Marker. Values of the type are copied instead of moved (O4, R6). |
+| `Clone` | Explicit deep copy, `x.clone()`. Needed for O7 and for workarounds to F1. Enforcing `Copy` supplies it (R6). |
+| `Drop` | Extra cleanup when a value is dropped (O3, R7), such as closing a file. |
 | operators | Overloading `+` and similar, as sketched in the generics blog post (`trait Additive`). |
 | bounds | Constraints on generic parameters, `func<T : Clone>(...)` (grammar §4). |
 | conversions | Numeric and `char` conversions as functions, such as `i64::from(x)`. There is no cast syntax (decided 2026-12-05). Proposed, not decided: lossy conversions (`i64` to `u8`) either name the truncation explicitly or return an `option`. |
 
-**Decided 2026-12-05:** `Copy` is derived automatically from O4's structural rule
-instead of being implemented by hand. A type is `Copy` exactly when it owns
-nothing, and a type that implements `Drop` is never `Copy`. This keeps O4
-without annotations and makes a wrong `Copy` impossible: copying a type that
-owns heap memory would free it twice. `Clone` and `Drop` are implemented
-explicitly.
+**Superseded 2026-12-07.** On 2026-12-05, `Copy` was derived from the shape of
+the type, with no annotation, so that a handwritten `Copy` could not exist.
+R6 replaces that. `Clone` and `Drop` were already `enforce` blocks.
 
-Still open for the trait design (reading list in [Insights](./insights.mdx), "Trait
-design: what to read"): declaration syntax, how a type implements a
-trait, whether dispatch is static (monomorphized) or dynamic, and the rules
-for which implementations are allowed where (coherence).
+**Decided 2026-12-07.** A trait lists function signatures for one type
+parameter. An `enforce` block fills those signatures in for one type. The
+keywords are `trait` and `enforce`. Bounds stay `T : Num`. A call is
+monomorphized. Coherence is the orphan check plus the overlap check. The
+grammar is §3.
+
+| Rule | Statement |
+|------|-----------|
+| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter. Each item is a signature, `name: func(...) [: type];`, and has no body. |
+| R2 | `enforce Name for Type { ... }` gives each signature its body at `Type`. A type satisfies the trait only because an `enforce` names it. Matching function names on their own do not count. |
+| R3 | A bound `T : Name` is satisfied when one `enforce` of `Name` covers the type (R5). The call is monomorphized: the compiler emits one specialized copy of the function for that type, using that `enforce` body. |
+| R4 | **Orphan.** An `enforce` may appear in a module only when that module defines the trait or defines the type after `for`. The prelude is such a module. The type after `for` is the whole type: a parameter buried inside an external type does not count. A later module cannot add `Copy` to a type defined elsewhere. |
+| R5 | **Overlap.** Two `enforce` blocks of the same trait that can cover one common type are an error. A blanket `enforce` overlaps a concrete one when some substitution of its parameters matches that concrete type. |
+| R6 | `Copy` is a prelude trait with no signatures. `let b = a` is the copy (O4). The `enforce` is rejected unless every field the type contains enforces `Copy`, including every case of an enum or vari, and the type does not enforce `Drop`. Enforcing `Copy` also enforces `Clone`. The supplied signature is `clone: func(self: const *T) : T` (R8). |
+| R7 | `Drop` is the prelude trait for extra cleanup. O3 still drops every owner without an `enforce`. The prelude enforces `Drop` for `String`, which is what keeps `String` from enforcing `Copy`. A type that contains a `Drop` field is dropped field by field without its own `enforce`. |
+| R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. |
+
+```z
+trait Num<T> {
+    add: func(self: T, b: T) : T;
+};
+
+enforce Num for i32 {
+    add: func(self: i32, b: i32) : i32 { return self + b; };  // builtin +
+};
+
+let sum = func<T : Num>(a: T, b: T) : T { return a.add(b); };
+```
+
+| `self` | What `t.add(b)` passes | In the body |
+|--------|------------------------|-------------|
+| `self: T` | `t` by value. Copied when `T` enforces `Copy`, otherwise moved (O4, O1). | `self` is the value. |
+| `self: const *T` | `const &>t`. Read-only (M2, M5). | `*>self`. |
+| `self: *T` | `&>t`. A `let const` receiver is an error (M3). | `*>self`, and the body may modify it. |
+
+`p.name.clone()` borrows the field in place, so it is the view O7 allows. A by-value `self: T` on that field would be the move O7 rejects. `s.clone()` on a `String` uses `self: const *T` and does not consume `s`.
+
+The signature in the `enforce` block is the trait signature with `T` replaced
+by the type after `for`.
+
+```z
+trait Copy<T> {};
+enforce Copy for i32 {};
+
+type pair = struct { x: i32, y: i32 };
+enforce Copy for pair {};            // legal: both fields enforce Copy
+
+type token = struct { id: String };
+enforce Copy for token {};           // error: String enforces Drop (R6, R7)
+
+enforce<T : Copy> Copy for option<T> {};
+enforce<T> Copy for *T {};
+```
+
+The prelude also enforces `Copy` for `i8`–`i64`, `u8`–`u64`, `f32`, `f64`,
+`isize`, `usize`, `bool`, `char`, `const *T`, and `str`. An array `T[n]`
+enforces `Copy` when `T` does. The length is a value, so this is a prelude
+rule rather than one `enforce` block. `option` and `result` use the blanket
+form above; `result` requires both parameters to enforce `Copy`.
+
+A struct whose fields are only pointers and integers can still enforce
+`Copy`, because those fields do. That includes a hand-rolled buffer
+`{ data: *u8, len: usize, cap: usize }` that never enforces `Drop`. The
+compiler cannot see the ownership hidden in the pointer. `String` is closed
+by R7. A user type that owns a resource through a raw pointer has to enforce
+`Drop`, and R6 then rejects `Copy`.
+
+Still open (reading list in [Insights](./insights.mdx), "Trait design: what to
+read"): a qualified call when two enforced traits define the same name, and
+how an operator such as `+` selects a signature. Primitive `i32 + i32` stays a
+builtin, which is what the body of `i32`'s `add` uses above. `a + b` on a
+generic `T : Num` is not yet defined.
 
 ## Values of statements (decided)
 
@@ -288,7 +353,7 @@ no value, the result is unit.
 |------|-----------|------------|
 | V1 | `e;` | type of e |
 | V2 | `{ s1 … sn }` | type of sn; an empty block is unit. `let` bindings end at `}`. |
-| V3 | `let …;`, `type …;`, `label x:` | unit |
+| V3 | `let …;`, `type …;`, `trait …;`, `enforce …;`, `label x:` | unit |
 | V4 | `return …;`, `break;`, `continue;`, `goto x;` | never |
 
 ### `if`
@@ -340,9 +405,10 @@ endif;
 
 ## Next
 
-1. Design traits: declaration syntax, implementations, dispatch, and the
-   `Copy`/`Clone`/`Drop` rules above. Then add layer 3: bounds, methods and
-   operator traits.
+1. Layer 3 typing rules for bounds and method calls (R8). Still open: a
+   qualified call when two traits share a name, and how `+` selects a
+   signature. Declaration, monomorphization, coherence, `Copy`, and `self`
+   are R1–R8.
 2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
 3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
    a control-flow graph (layer 4).

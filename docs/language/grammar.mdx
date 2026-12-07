@@ -51,9 +51,14 @@ ident_continue  ::= ident_start | digit
 keyword ::= "null" | "true" | "false"
           | "let" | "const" | "type" | "func" | "return"
           | "struct" | "enum" | "vari"
+          | "trait" | "enforce" | "for" | "self"
           | "if" | "endif" | "loop" | "endloop"
           | "when" | "all" | "else" | "and" | "or" | "is"
           | "break" | "continue" | "goto" | "label"
+(* `trait`, `enforce`, `for` and `self` are the trait syntax (Statics page,
+   R1–R2 and R8, decided 2026-12-07). `for` is only the token in
+   `enforce Name for Type`. Loops are `loop`, so `for` is not a loop keyword.
+   `self` is the receiver parameter, not a `let` name. *)
 
 NUMERIC         ::= decimal | hex | octal | binary | float
 decimal         ::= digit ( digit )*
@@ -129,7 +134,7 @@ return_stmt     ::= "return" [ expression ] ";"
    3. Declarations
    ========================================================================= *)
 
-declaration     ::= let_decl | type_decl
+declaration     ::= let_decl | type_decl | trait_decl | enforce_decl
 
 let_decl        ::= "let" [ "const" ] IDENTIFIER [ ":" annotation ] [ "=" expression ]
 (* Variables are mutable by default. `let const` makes the variable read-only,
@@ -145,6 +150,34 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
    never on the `let` (the generics post in the Zaban docs):
        let add = func<T>(a: T, b: T) : T { return a + b; };              *)
 
+(* Traits (Statics page, R1–R8, decided 2026-12-07).             (* docs *)
+   A trait has one type parameter. Further parameters on the trait itself
+   are not part of that decision. An enforce may quantify its own
+   parameters, for a blanket such as option<T>.
+       trait Num<T> {
+           add: func(self: T, b: T) : T;
+       };
+       enforce Num for i32 {
+           add: func(self: i32, b: i32) : i32 { return self + b; };
+       };
+       trait Copy<T> {};
+       enforce<T : Copy> Copy for option<T> {};                         *)
+trait_decl      ::= "trait" IDENTIFIER trait_params "{" [ trait_items ] "}"
+trait_params    ::= "<" IDENTIFIER ">"
+trait_items     ::= ( trait_item ";" )*
+trait_item      ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
+                    [ ":" annotation ]
+
+enforce_decl    ::= "enforce" [ generic_params ] IDENTIFIER "for" annotation
+                    "{" [ enforce_items ] "}"
+enforce_items   ::= ( enforce_item ";" )*
+enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
+                    [ ":" annotation ] block
+(* The signature is repeated at the type after `for` (R2). The body is a
+   block, as in function_expr, and cannot take its own generic_params.
+   The generic_params on enforce are the blanket parameters (R6), as in
+   func<T : Copy>. An empty body is a marker, used by Copy. *)
+
 
 (* =========================================================================
    4. Generics                                                    (* docs *)
@@ -153,9 +186,8 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
 generic_params  ::= "<" generic_param ( "," generic_param )* [ "," ] ">"
 generic_param   ::= IDENTIFIER [ ":" bound_list ] [ "=" annotation ]
 bound_list      ::= annotation ( "+" annotation )*               (* proposed *)
-(* Bounds (`T : Additive`) come from the "dictionary passing" part of the
-   generics post. Their meaning is not decided yet; only the syntax is
-   reserved. *)
+(* Bounds (`T : Num`) are satisfied by the one `enforce` that covers T
+   (Statics page, R3 and R5). The call is monomorphized. *)
 
 (* In type positions there is no ambiguity, so arguments follow the name
    directly:  point<i32>                                                  *)
@@ -235,7 +267,11 @@ payload_field   ::= IDENTIFIER ":" annotation
    ========================================================================= *)
 
 param_list      ::= param ( "," param )* [ "," ]
-param           ::= IDENTIFIER [ ":" annotation ]
+param           ::= ( IDENTIFIER | "self" ) [ ":" annotation ]
+(* `self` is legal as a parameter only when R8 says so: the first parameter
+   of a trait signature and of the matching enforce function. Elsewhere it
+   is a static error. The call `t.add(b)` is member access plus a call
+   (postfix "." and "("); R8 decides when that member is the receiver. *)
                   | ".." IDENTIFIER                        (* variadic *)
 (* The annotation is optional so that types can be inferred. There are no
    default values: functions are curried, so `f(x)` is always partial
@@ -313,6 +349,7 @@ postfix_op      ::= "++" | "--"
 arg_list        ::= expression ( "," expression )* [ "," ]
 
 primary         ::= literal
+                  | "self"                                (* R8, in a method body *)
                   | IDENTIFIER
                   | "(" expression ")"
                   | function_expr

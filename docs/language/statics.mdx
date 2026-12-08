@@ -253,7 +253,7 @@ g();
 print(n);                              // prints 0
 ```
 
-## Traits (operators decided 2026-12-08)
+## Traits (bounds decided 2026-12-08)
 
 Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 
@@ -278,7 +278,7 @@ grammar is §3.
 
 | Rule | Statement |
 |------|-----------|
-| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter. Each item is a signature, `name: func(...) [: type];`, and has no body. |
+| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter, and that parameter has no bound. `trait Add<T : Copy>` is a syntax error. Each item is a signature, `name: func(...) [: type];`, and has no body. |
 | R2 | `enforce Name for Type { ... }` gives each signature its body at `Type`. A type satisfies the trait only because an `enforce` names it. Matching function names on their own do not count. |
 | R3 | A bound `T : Name` is satisfied when one `enforce` of `Name` covers the type (R5). The call is monomorphized: the compiler emits one specialized copy of the function for that type, using that `enforce` body. |
 | R4 | **Orphan.** An `enforce` may appear in a module only when that module defines the trait or defines the type after `for`. The prelude is such a module. The type after `for` is the whole type: a parameter buried inside an external type does not count. A later module cannot add `Copy` to a type defined elsewhere. |
@@ -287,6 +287,7 @@ grammar is §3.
 | R7 | `Drop` is the prelude trait for extra cleanup. O3 still drops every owner without an `enforce`. The prelude enforces `Drop` for `String`, which is what keeps `String` from enforcing `Copy`. A type that contains a `Drop` field is dropped field by field without its own `enforce`. |
 | R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. |
 | R9 | Each overloadable operator is a prelude trait with one type parameter. Both operands have that type, except comparisons, which borrow and return `bool`. The operator token means the method call. Precedence stays the grammar's. No new operator tokens. |
+| R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, an enum, a vari, an `enforce`). It is not allowed on `trait_params` (R1). |
 
 ```z
 trait Add<T> {
@@ -394,6 +395,17 @@ bound, and T-LetGen). The body may move, store, pass, return and point at a
 `T`. Copying it needs `T : Copy`. An operator needs the trait for that
 operator. `return a + b` is an error on a bare `T`.
 
+```z
+let sum = func<T : Copy + Add>(a: T, b: T) : T {
+    let saved = a;     // Copy
+    return a + b;      // Add
+};
+```
+
+`i32` can be passed to `sum`, because the prelude enforces both traits. A
+type that enforces `Add` and not `Copy` cannot. `T : Copy, U : Add` is a
+different declaration: two parameters, each with one bound.
+
 Still open (reading list in [Insights](./insights.mdx), "Trait design: what to
 read"): a qualified call when two enforced traits define the same method
 name. A second type parameter and an associated result type, as in Rust's
@@ -464,7 +476,7 @@ endif;
 1. Layer 3 typing rules for bounds, method calls (R8) and operators (R9).
    Still open: a qualified call when two traits share a method name.
    Declaration, monomorphization, coherence, `Copy`, `self` and operators
-   are R1–R9.
+   are R1–R10.
 2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
 3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
    a control-flow graph (layer 4).

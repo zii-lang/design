@@ -351,11 +351,11 @@ An out-of-bounds index is a run-time panic (dynamics).
 - The body's value is the return value (K2). A body ending in `return e;` has
   type never and fits B by T-Never.
 - `L = ∅`: `break` and `continue` can't cross into an enclosing function.
-- A bound `T : X` is a layer 3 constraint (statics R3, R9). `func<T>` with
-  no bound is the unbounded form. Inside the body, values of type α can be
+- A bound `T : A + B` demands every trait in the list (statics R10). `func<T>`
+  with no bound is the unbounded form. Inside the body, values of type α can be
   moved, stored, passed, returned, pointed to and matched. Copying one needs
   the bound `α : Copy` (R6). An operator needs the bound for that operator
-  (R9).
+  (R9). A bound on the trait parameter itself is a syntax error (R1).
 - Variables from enclosing scopes are visible in the body, which is how
   closures capture them (C1–C4). The ownership effects of capturing belong
   to layer 4.
@@ -644,7 +644,7 @@ them:
 | Gap | Waits for |
 |-----|-----------|
 | The operator spelling is R9 and the method spelling is R8. The formal trait-resolution rules are still unwritten. Equality and ordering for `str` and `String` have no prelude `enforce` yet. A qualified call when two traits share a method name | Traits (layer 3) |
-| Bounds `T : X`; generic enums | Traits (layer 3) |
+| Bound-list syntax is R10. The formal check that a concrete type enforces every trait in the list is still unwritten. Generic enums | Traits (layer 3) |
 | Initialization before use, moves, borrows, drops. `Copy` itself is R6 | Ownership checker (layer 4) |
 | **Numeric conversions** (`u32` to `i64`, `u8` to `char`, …). Decided 2026-12-05: these are conversion functions provided through the trait system. There is no cast syntax. | Traits (layer 3) |
 | Variadic parameters `..` | FFI design |

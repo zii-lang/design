@@ -263,6 +263,18 @@ Reading list, roughly in order:
   `i32 + i32` stays a builtin, so the body of `i32`'s `add` can be
   `self + b`. Generic `a + b` under `T : Num` is not yet a call to `add`.
 
+## Several bounds
+
+*2026-12-08*
+
+- **`+` between trait names is a list, not addition.** `T : Copy + Add` asks
+  the caller for a type that enforces both. The body may copy because of
+  `Copy` and add because of `Add`. A comma would have started another type
+  parameter, which is why the separator is `+`.
+- **The trait parameter stays bare.** `trait Add<T : Copy>` is a syntax
+  error. Asking for `Copy` is the function's decision, written at `func<T>`.
+  `Add` itself does not require it.
+
 ## Operators
 
 *2026-12-08*

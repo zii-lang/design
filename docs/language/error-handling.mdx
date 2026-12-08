@@ -82,8 +82,8 @@ Below, Γ is the typing context, and "fn returns R" means the nearest enclosing
 
 Restrictions for the first version:
 - `?` does not convert error types. The `E` of the operand must be exactly the
-  `E` of the function's return type. A conversion mechanism, like Rust's
-  `From`, can come later together with traits.
+  `E` of the function's return type. Numeric widening is a separate prelude
+  function, `i32::from(a)` (statics R12), and it does not apply to `?`.
 - Using `?` on an `option` inside a function that returns `result` (or the
   other way round) is a static error.
 - Using `?` outside a function, or in a function that returns neither type, is

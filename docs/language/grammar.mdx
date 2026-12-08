@@ -348,7 +348,7 @@ postfix_op      ::= "++" | "--"
                   | "(" [ arg_list ] ")"                  (* call *)
                   | "[" expression "]"                    (* index *)
                   | "." IDENTIFIER                        (* member *)
-                  | "::" IDENTIFIER                       (* path: N::C *)
+                  | "::" IDENTIFIER                       (* path: N::C, Trait::method (R11), Type::from (R12) *)
                   | turbofish                             (* docs *)
 arg_list        ::= expression ( "," expression )* [ "," ]
 

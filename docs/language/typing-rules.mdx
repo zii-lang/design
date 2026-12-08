@@ -643,10 +643,10 @@ them:
 
 | Gap | Waits for |
 |-----|-----------|
-| The operator spelling is R9 and the method spelling is R8. The formal trait-resolution rules are still unwritten. Equality and ordering for `str` and `String` have no prelude `enforce` yet. A qualified call when two traits share a method name | Traits (layer 3) |
+| The spellings are R8, R9 and R11. The formal trait-resolution rules are still unwritten. Equality and ordering for `str` and `String` have no prelude `enforce` yet | Traits (layer 3) |
 | Bound-list syntax is R10. The formal check that a concrete type enforces every trait in the list is still unwritten. Generic enums | Traits (layer 3) |
 | Initialization before use, moves, borrows, drops. `Copy` itself is R6 | Ownership checker (layer 4) |
-| **Numeric conversions** (`u32` to `i64`, `u8` to `char`, …). Decided 2026-12-05: these are conversion functions provided through the trait system. There is no cast syntax. | Traits (layer 3) |
+| Widening conversions are R12 (`i32::from(a)`). The formal rule is still unwritten. Lossy conversions are not provided. There is no cast syntax. | Traits (layer 3) |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |
 

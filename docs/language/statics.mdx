@@ -253,7 +253,7 @@ g();
 print(n);                              // prints 0
 ```
 
-## Traits (bounds decided 2026-12-08)
+## Traits (widening conversions decided 2026-12-08)
 
 Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 
@@ -264,7 +264,7 @@ Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 | `Drop` | Extra cleanup when a value is dropped (O3, R7), such as closing a file. |
 | operators | One prelude trait per operator (R9). `a + b` means `a.add(b)` when the type enforces `Add`. |
 | bounds | Constraints on generic parameters, `func<T : Clone>(...)` (grammar §4). |
-| conversions | Numeric and `char` conversions as functions, such as `i64::from(x)`. There is no cast syntax (decided 2026-12-05). Proposed, not decided: lossy conversions (`i64` to `u8`) either name the truncation explicitly or return an `option`. |
+| conversions | Widening only, `i32::from(a)` (R12). There is no cast syntax (decided 2026-12-05). Lossy conversions are not provided. |
 
 **Superseded 2026-12-07.** On 2026-12-05, `Copy` was derived from the shape of
 the type, with no annotation, so that a handwritten `Copy` could not exist.
@@ -288,6 +288,8 @@ grammar is §3.
 | R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. |
 | R9 | Each overloadable operator is a prelude trait with one type parameter. Both operands have that type, except comparisons, which borrow and return `bool`. The operator token means the method call. Precedence stays the grammar's. No new operator tokens. |
 | R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, an enum, a vari, an `enforce`). It is not allowed on `trait_params` (R1). |
+| R11 | Defining the same method name on two traits is legal. The error is at the call. `t.name(args)` is an error when more than one enforced trait of `t`'s type has that method. The explicit call is `Name::name(receiver, args)`, and the receiver is written the way R8 would pass `t`: the value itself for `self: T`, and `&>t` for `self: *T` or `self: const *T` (M3, M4). One matching trait keeps the short call. A field of that name still wins on `t.name` (R8). The path form reaches the trait anyway. |
+| R12 | A widening conversion is a prelude trait per source type, `FromU8<T>` and the rest of the table below. `from` takes the source value and returns `T`. It has no `self`. The prelude enforces it only where every source value fits in the destination, as an intrinsic. `Dest::from(src)` is that method when the argument type selects exactly one `from` enforced for `Dest`. `FromU8::from(src)` is the same call (R11). There is no cast. Lossy conversions are not provided. |
 
 ```z
 trait Add<T> {
@@ -406,10 +408,45 @@ let sum = func<T : Copy + Add>(a: T, b: T) : T {
 type that enforces `Add` and not `Copy` cannot. `T : Copy, U : Add` is a
 different declaration: two parameters, each with one bound.
 
-Still open (reading list in [Insights](./insights.mdx), "Trait design: what to
-read"): a qualified call when two enforced traits define the same method
-name. A second type parameter and an associated result type, as in Rust's
-`Add<Rhs, Output>`, are not part of R9.
+```z
+trait Show<T>  { show: func(self: const *T) : String; };
+trait Debug<T> { show: func(self: const *T) : String; };
+
+x.show();              // error: Show and Debug both define show (R11)
+Show::show(&>x);       // the Show method; &>x matches self: const *T
+```
+
+`x.show()` with only `Show` enforced is the same call as `Show::show(&>x)`. For `self: T` the explicit receiver is the value, `Add::add(x, y)`, not a pointer.
+
+```z
+trait FromU8<T> {
+    from: func(x: u8) : T;
+};
+
+enforce FromU8 for i32;    // prelude intrinsic
+
+let a : u8 = 5;
+let b : i32 = i32::from(a);     // the FromU8 method
+let c : i32 = FromU8::from(a);  // the same call
+```
+
+The source is in the trait name because the one type parameter is the destination. `enforce from<u8> for i32` is not the syntax. A pair is present only when every source value fits.
+
+| Trait | Source | Destinations |
+|-------|--------|----------------|
+| `FromU8` | `u8` | `u16` `u32` `u64` `i16` `i32` `i64` `char` |
+| `FromChar` | `char` | `u8` `u16` `u32` `u64` `i16` `i32` `i64` |
+| `FromU16` | `u16` | `u32` `u64` `i32` `i64` |
+| `FromU32` | `u32` | `u64` `i64` |
+| `FromI8` | `i8` | `i16` `i32` `i64` |
+| `FromI16` | `i16` | `i32` `i64` |
+| `FromI32` | `i32` | `i64` |
+
+Same-width sign changes are absent (`u8` to `i8`, `i32` to `u32`). So are `isize`, `usize`, the floats, and every narrowing. The 2026-12-05 proposal that a lossy conversion return an `option` is not adopted. It can be added later without a cast.
+
+A second type parameter and an associated result type, as in Rust's `Add<Rhs, Output>`, are not part of R9.
+
+Still open, as writing rather than a new choice: the formal typing rules for R3 and R8–R12. The reading list is in [Insights](./insights.mdx), "Trait design: what to read".
 
 ## Values of statements (decided)
 
@@ -473,10 +510,9 @@ endif;
 
 ## Next
 
-1. Layer 3 typing rules for bounds, method calls (R8) and operators (R9).
-   Still open: a qualified call when two traits share a method name.
-   Declaration, monomorphization, coherence, `Copy`, `self` and operators
-   are R1–R10.
+1. Write the formal layer 3 typing rules for bounds, method calls, operators
+   qualified calls and widening conversions. The decisions are R1–R12.
+   Nothing in that list is still a choice.
 2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
 3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
    a control-flow graph (layer 4).

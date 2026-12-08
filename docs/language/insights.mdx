@@ -257,11 +257,46 @@ Reading list, roughly in order:
   `self: const *T` and `self: *T` borrow it, and `t.add(b)` inserts `&>`.
   `Clone` uses the read-only form, so `s.clone()` does not consume `s`.
 - **A field wins over a trait method of the same name.** `t.add` is the field
-  when the type has one. Two traits that both define `add` still need a
-  qualified spelling; that spelling is not decided.
+  when the type has one. Two traits that both define `add` use `Add::add`
+  (R11, decided 2026-12-08).
 - **`+` is still a token.** `t.add(b)` names the function. Primitive
   `i32 + i32` stays a builtin, so the body of `i32`'s `add` can be
-  `self + b`. Generic `a + b` under `T : Num` is not yet a call to `add`.
+  `self + b`. Generic `a + b` calls `add` only when the bound includes
+  `Add` (R9, decided 2026-12-08). A trait named `Num` that also has a
+  method `add` provides `a.add(b)`, not the token `+`.
+
+## Qualified calls
+
+*2026-12-08*
+
+- **The clash is at the call, not at the trait.** Two traits may both define
+  `show`, and one type may enforce both. `x.show()` is an error only when
+  more than one of those methods applies. `Show::show(&>x)` names which one.
+- **The short call is the explicit call.** `self` is the first parameter, so
+  `x.show()` and `Show::show(&>x)` are the same function when `self` is
+  `const *T`. A by-value `self: T` is `Add::add(x, y)`, with no `&`.
+
+## Widening conversions
+
+*2026-12-08*
+
+- **The source is the trait name, and the destination is the type parameter.**
+  `FromU8<T>` has `from: func(x: u8) : T`. The prelude enforces it for `i32`,
+  so `i32::from(a)` and `FromU8::from(a)` are the same intrinsic. A second
+  type parameter, `from<u8>`, is not the syntax.
+- **Only pairs that cannot fail are present.** `u8` fits in `i32`, so the
+  result is `i32`, not `option<i32>`. `i32` to `u8` has no `enforce`. The
+  earlier proposal that a lossy conversion return an `option` is deferred.
+
+## Several methods on one trait
+
+*2026-12-08*
+
+- **The body of a trait is a list.** `Num` can declare `add` and `mul`
+  together. `T : Num` provides both calls. The `enforce` writes a body for
+  every signature, and two items in one trait cannot share a name.
+- **The operator table is unchanged.** `+` still means the `Add` trait.
+  `Num.add` is the method call.
 
 ## Several bounds
 

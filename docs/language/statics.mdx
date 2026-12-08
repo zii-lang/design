@@ -253,7 +253,7 @@ g();
 print(n);                              // prints 0
 ```
 
-## Traits (methods decided 2026-12-07)
+## Traits (bounds decided 2026-12-08)
 
 Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 
@@ -262,7 +262,7 @@ Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 | `Copy` | Marker. Values of the type are copied instead of moved (O4, R6). |
 | `Clone` | Explicit deep copy, `x.clone()`. Needed for O7 and for workarounds to F1. Enforcing `Copy` supplies it (R6). |
 | `Drop` | Extra cleanup when a value is dropped (O3, R7), such as closing a file. |
-| operators | Overloading `+` and similar, as sketched in the generics blog post (`trait Additive`). |
+| operators | One prelude trait per operator (R9). `a + b` means `a.add(b)` when the type enforces `Add`. |
 | bounds | Constraints on generic parameters, `func<T : Clone>(...)` (grammar §4). |
 | conversions | Numeric and `char` conversions as functions, such as `i64::from(x)`. There is no cast syntax (decided 2026-12-05). Proposed, not decided: lossy conversions (`i64` to `u8`) either name the truncation explicitly or return an `option`. |
 
@@ -272,13 +272,13 @@ R6 replaces that. `Clone` and `Drop` were already `enforce` blocks.
 
 **Decided 2026-12-07.** A trait lists function signatures for one type
 parameter. An `enforce` block fills those signatures in for one type. The
-keywords are `trait` and `enforce`. Bounds stay `T : Num`. A call is
+keywords are `trait` and `enforce`. Bounds stay `T : Add`. A call is
 monomorphized. Coherence is the orphan check plus the overlap check. The
 grammar is §3.
 
 | Rule | Statement |
 |------|-----------|
-| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter. Each item is a signature, `name: func(...) [: type];`, and has no body. |
+| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter, and that parameter has no bound. `trait Add<T : Copy>` is a syntax error. Each item is a signature, `name: func(...) [: type];`, and has no body. |
 | R2 | `enforce Name for Type { ... }` gives each signature its body at `Type`. A type satisfies the trait only because an `enforce` names it. Matching function names on their own do not count. |
 | R3 | A bound `T : Name` is satisfied when one `enforce` of `Name` covers the type (R5). The call is monomorphized: the compiler emits one specialized copy of the function for that type, using that `enforce` body. |
 | R4 | **Orphan.** An `enforce` may appear in a module only when that module defines the trait or defines the type after `for`. The prelude is such a module. The type after `for` is the whole type: a parameter buried inside an external type does not count. A later module cannot add `Copy` to a type defined elsewhere. |
@@ -286,17 +286,25 @@ grammar is §3.
 | R6 | `Copy` is a prelude trait with no signatures. `let b = a` is the copy (O4). The `enforce` is rejected unless every field the type contains enforces `Copy`, including every case of an enum or vari, and the type does not enforce `Drop`. Enforcing `Copy` also enforces `Clone`. The supplied signature is `clone: func(self: const *T) : T` (R8). |
 | R7 | `Drop` is the prelude trait for extra cleanup. O3 still drops every owner without an `enforce`. The prelude enforces `Drop` for `String`, which is what keeps `String` from enforcing `Copy`. A type that contains a `Drop` field is dropped field by field without its own `enforce`. |
 | R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. |
+| R9 | Each overloadable operator is a prelude trait with one type parameter. Both operands have that type, except comparisons, which borrow and return `bool`. The operator token means the method call. Precedence stays the grammar's. No new operator tokens. |
+| R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, an enum, a vari, an `enforce`). It is not allowed on `trait_params` (R1). |
 
 ```z
-trait Num<T> {
-    add: func(self: T, b: T) : T;
+trait Add<T> {
+    add: func(self: T, rhs: T) : T;
 };
 
-enforce Num for i32 {
-    add: func(self: i32, b: i32) : i32 { return self + b; };  // builtin +
+enforce Add for i32;    // prelude intrinsic
+
+type pair = struct { x: i32, y: i32 };
+enforce Add for pair {
+    add: func(self: pair, rhs: pair) : pair {
+        return pair { x: self.x + rhs.x, y: self.y + rhs.y };
+    };
 };
 
-let sum = func<T : Num>(a: T, b: T) : T { return a.add(b); };
+let sum = func<T : Add>(a: T, b: T) : T { return a + b; };
+let id  = func<T>(a: T, b: T) : T { return a; };   // no bound; b is unused
 ```
 
 | `self` | What `t.add(b)` passes | In the body |
@@ -337,11 +345,71 @@ compiler cannot see the ownership hidden in the pointer. `String` is closed
 by R7. A user type that owns a resource through a raw pointer has to enforce
 `Drop`, and R6 then rejects `Copy`.
 
+`a + b` means `a.add(b)` when the type of `a` enforces `Add` and `b` has that
+same type. The result has that type. `u32 + i64` is an error. A conversion
+stays `i64::from`. The prelude enforces each arithmetic trait for every
+integer and float width, as an intrinsic: the body is not Z source, so it
+does not call itself. A user body that adds fields uses `+` on those fields,
+as `pair` does. `self + rhs` inside `enforce Add for pair` would call `pair`'s
+own `add`.
+
+`self: T` copies when `T` enforces `Copy` and moves otherwise (R8). A
+non-`Copy` operand of `+` is consumed. Keeping it means `clone`. An `enforce`
+of `Add` for `const *T` that returns an owned `T` needs the right-hand type
+and the result type to differ from `T`, and R1 gives a trait only one type
+parameter, so that form is not in this rule.
+
+| Trait | Token | Signature |
+|-------|-------|-----------|
+| `Add` `Sub` `Mul` `Div` `Rem` | `+` `-` `*` `/` `%` | `func(self: T, rhs: T) : T` |
+| `Neg` | prefix `-` on a name | `func(self: T) : T` |
+| `BitAnd` `BitOr` `BitXor` | `&` &#124; `^` | `func(self: T, rhs: T) : T` |
+| `Shl` `Shr` | `<<` `>>` | `func(self: T, rhs: T) : T` |
+| `BitNot` | `~` | `func(self: T) : T` |
+| `Eq` | `==` | `func(self: const *T, rhs: const *T) : bool` |
+| `Ord` | `<` `<=` `>` `>=` | `lt`, `le`, `gt`, `ge`, each `func(self: const *T, rhs: const *T) : bool` |
+
+`!=` is the negation of `eq`, so the two cannot disagree. A literal `-1` stays
+L5. Prefix `-` on a name is `neg`. `<<` used to allow a count of a different
+integer type (T-Shift). Both operands now have the same type. A literal count
+still takes that type from context (L1), so `x << 1` still works.
+
+The prelude enforces `Eq` for the types layers 1–2 already compare (K14):
+numbers, `bool`, `char`, enums and pointers. It enforces `Ord` for numbers
+and `char`. It enforces the bitwise traits for the integer widths and for
+`bool`, and `BitNot` for the integer widths. `str` and `String` get none of
+these until an `enforce` says so.
+
+`+=` and the other compound assignments stay T-CompAssign: the binary
+operator must be legal, and the left side must be a mutable place. For a
+non-`Copy` value this reads as `a = a + b`. O2 allows that for a local. O7
+rejects it for a field. There is no separate compound-assignment trait.
+
+These tokens have no trait: `=`, `&&`, `||`, `??`, `++`, `--`, `!`, `&>`,
+`*>`, `.`, `::`. `&&` and `||` skip the right operand, and L4 requires
+`bool`. `!` stays `bool`. The compiler does not check that an `enforce Add`
+is associative.
+
+A `func<T>` with no bound is the layer 2 form (the grammar's optional
+bound, and T-LetGen). The body may move, store, pass, return and point at a
+`T`. Copying it needs `T : Copy`. An operator needs the trait for that
+operator. `return a + b` is an error on a bare `T`.
+
+```z
+let sum = func<T : Copy + Add>(a: T, b: T) : T {
+    let saved = a;     // Copy
+    return a + b;      // Add
+};
+```
+
+`i32` can be passed to `sum`, because the prelude enforces both traits. A
+type that enforces `Add` and not `Copy` cannot. `T : Copy, U : Add` is a
+different declaration: two parameters, each with one bound.
+
 Still open (reading list in [Insights](./insights.mdx), "Trait design: what to
-read"): a qualified call when two enforced traits define the same name, and
-how an operator such as `+` selects a signature. Primitive `i32 + i32` stays a
-builtin, which is what the body of `i32`'s `add` uses above. `a + b` on a
-generic `T : Num` is not yet defined.
+read"): a qualified call when two enforced traits define the same method
+name. A second type parameter and an associated result type, as in Rust's
+`Add<Rhs, Output>`, are not part of R9.
 
 ## Values of statements (decided)
 
@@ -405,10 +473,10 @@ endif;
 
 ## Next
 
-1. Layer 3 typing rules for bounds and method calls (R8). Still open: a
-   qualified call when two traits share a name, and how `+` selects a
-   signature. Declaration, monomorphization, coherence, `Copy`, and `self`
-   are R1–R8.
+1. Layer 3 typing rules for bounds, method calls (R8) and operators (R9).
+   Still open: a qualified call when two traits share a method name.
+   Declaration, monomorphization, coherence, `Copy`, `self` and operators
+   are R1–R10.
 2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
 3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
    a control-flow graph (layer 4).

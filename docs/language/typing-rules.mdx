@@ -224,6 +224,12 @@ K15, a bare `Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
 
 ## Operators
 
+Layer 3 (statics R9, decided 2026-12-08) desugars these tokens to prelude
+traits. The rules below are the intrinsic cases for the prelude types. A
+user type that enforces the trait uses the same token. `<<` and `>>` now
+require both operands to have the same type. Until 2026-12-08 the count
+could be a different integer type.
+
 ```
 Γ ⊢ e₁ : ν    Γ ⊢ e₂ : ν    ⊕ ∈ {+, -, *, /, %}
 ──────────────────────────────────────────────── (T-Arith)
@@ -233,9 +239,9 @@ K15, a bare `Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
 ───────────────────────────────────────────────────────────── (T-Bit)
 Γ ⊢ e₁ ⊕ e₂ : τ
 
-Γ ⊢ e₁ : ι₁    Γ ⊢ e₂ : ι₂    ⊕ ∈ {<<, >>}
-─────────────────────────────────────────── (T-Shift)
-Γ ⊢ e₁ ⊕ e₂ : ι₁
+Γ ⊢ e₁ : ι    Γ ⊢ e₂ : ι    ⊕ ∈ {<<, >>}
+───────────────────────────────────────── (T-Shift)
+Γ ⊢ e₁ ⊕ e₂ : ι
 
 Γ ⊢ e₁ : τ    Γ ⊢ e₂ : τ    τ ∈ ν ∪ {bool, char} ∪ enums ∪ pointers    ⊕ ∈ {==, !=}
 ───────────────────────────────────────────────────────────────────────────────── (T-Eq)
@@ -260,7 +266,10 @@ K15, a bare `Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
 
 For pointers in T-Eq, `*τ` and `const *τ` may be compared with each other
 after T-Const. Division by zero, overflow and too-large shifts are run-time
-matters (dynamics).
+matters (dynamics). A literal shift count still takes its type from context
+(L1), so `x << 1` fits T-Shift. Compound assignment (T-CompAssign) uses the
+binary operator. For a non-`Copy` value it reads as `a = a + b`: legal for a
+local (O2), rejected for a field (O7).
 
 ## Places, pointers and fields
 
@@ -342,9 +351,11 @@ An out-of-bounds index is a run-time panic (dynamics).
 - The body's value is the return value (K2). A body ending in `return e;` has
   type never and fits B by T-Never.
 - `L = ∅`: `break` and `continue` can't cross into an enclosing function.
-- In layer 2, a bound `T : X` on a type parameter is an error: bounds need
-  traits (layer 3). Inside the body, values of type α can only be moved,
-  copied, stored, passed, pointed to and matched. No operators apply to them.
+- A bound `T : A + B` demands every trait in the list (statics R10). `func<T>`
+  with no bound is the unbounded form. Inside the body, values of type α can be
+  moved, stored, passed, returned, pointed to and matched. Copying one needs
+  the bound `α : Copy` (R6). An operator needs the bound for that operator
+  (R9). A bound on the trait parameter itself is a syntax error (R1).
 - Variables from enclosing scopes are visible in the body, which is how
   closures capture them (C1–C4). The ownership effects of capturing belong
   to layer 4.
@@ -632,8 +643,8 @@ them:
 
 | Gap | Waits for |
 |-----|-----------|
-| Method-call spelling is R8. The formal typing rule is still unwritten. Equality and ordering on structs, `str`, `String`. How `+` selects a signature, and a qualified call when two traits share a name | Traits (layer 3) |
-| Bounds `T : X`; generic enums | Traits (layer 3) |
+| The operator spelling is R9 and the method spelling is R8. The formal trait-resolution rules are still unwritten. Equality and ordering for `str` and `String` have no prelude `enforce` yet. A qualified call when two traits share a method name | Traits (layer 3) |
+| Bound-list syntax is R10. The formal check that a concrete type enforces every trait in the list is still unwritten. Generic enums | Traits (layer 3) |
 | Initialization before use, moves, borrows, drops. `Copy` itself is R6 | Ownership checker (layer 4) |
 | **Numeric conversions** (`u32` to `i64`, `u8` to `char`, …). Decided 2026-12-05: these are conversion functions provided through the trait system. There is no cast syntax. | Traits (layer 3) |
 | Variadic parameters `..` | FFI design |

@@ -150,20 +150,22 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
    never on the `let` (the generics post in the Zaban docs):
        let add = func<T>(a: T, b: T) : T { return a + b; };              *)
 
-(* Traits (Statics page, R1–R8, decided 2026-12-07).             (* docs *)
-   A trait has one type parameter. Further parameters on the trait itself
-   are not part of that decision. An enforce may quantify its own
-   parameters, for a blanket such as option<T>.
-       trait Num<T> {
-           add: func(self: T, b: T) : T;
+(* Traits (Statics page, R1–R10).                                (* docs *)
+   A trait has one type parameter and no bound on it (R1, R10, decided
+   2026-12-08). `trait Add<T : Copy>` is a syntax error. An enforce may
+   quantify its own parameters, for a blanket such as option<T>.
+       trait Add<T> {
+           add: func(self: T, rhs: T) : T;
        };
-       enforce Num for i32 {
-           add: func(self: i32, b: i32) : i32 { return self + b; };
+       enforce Add for pair {
+           add: func(self: pair, rhs: pair) : pair { return rhs; };
        };
        trait Copy<T> {};
        enforce<T : Copy> Copy for option<T> {};                         *)
 trait_decl      ::= "trait" IDENTIFIER trait_params "{" [ trait_items ] "}"
 trait_params    ::= "<" IDENTIFIER ">"
+(* No bound_list. A bound on this parameter is not grammar, decided
+   2026-12-08 (R1, R10). *)
 trait_items     ::= ( trait_item ";" )*
 trait_item      ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
                     [ ":" annotation ]
@@ -185,9 +187,11 @@ enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
 
 generic_params  ::= "<" generic_param ( "," generic_param )* [ "," ] ">"
 generic_param   ::= IDENTIFIER [ ":" bound_list ] [ "=" annotation ]
-bound_list      ::= annotation ( "+" annotation )*               (* proposed *)
-(* Bounds (`T : Num`) are satisfied by the one `enforce` that covers T
-   (Statics page, R3 and R5). The call is monomorphized. *)
+bound_list      ::= annotation ( "+" annotation )*
+(* Decided 2026-12-08, statics R10. `T : Copy + Add` demands every trait.
+   `+` is the separator, not the Add operator. Order does not matter.
+   Each name is satisfied by the one `enforce` that covers T (R3, R5),
+   and the call is monomorphized. *)
 
 (* In type positions there is no ambiguity, so arguments follow the name
    directly:  point<i32>                                                  *)

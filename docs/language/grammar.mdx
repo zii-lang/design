@@ -150,15 +150,15 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
    never on the `let` (the generics post in the Zaban docs):
        let add = func<T>(a: T, b: T) : T { return a + b; };              *)
 
-(* Traits (Statics page, R1–R8, decided 2026-12-07).             (* docs *)
+(* Traits (Statics page, R1–R9, decided 2026-12-08).             (* docs *)
    A trait has one type parameter. Further parameters on the trait itself
    are not part of that decision. An enforce may quantify its own
    parameters, for a blanket such as option<T>.
-       trait Num<T> {
-           add: func(self: T, b: T) : T;
+       trait Add<T> {
+           add: func(self: T, rhs: T) : T;
        };
-       enforce Num for i32 {
-           add: func(self: i32, b: i32) : i32 { return self + b; };
+       enforce Add for pair {
+           add: func(self: pair, rhs: pair) : pair { return rhs; };
        };
        trait Copy<T> {};
        enforce<T : Copy> Copy for option<T> {};                         *)
@@ -186,7 +186,7 @@ enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
 generic_params  ::= "<" generic_param ( "," generic_param )* [ "," ] ">"
 generic_param   ::= IDENTIFIER [ ":" bound_list ] [ "=" annotation ]
 bound_list      ::= annotation ( "+" annotation )*               (* proposed *)
-(* Bounds (`T : Num`) are satisfied by the one `enforce` that covers T
+(* Bounds (`T : Add`) are satisfied by the one `enforce` that covers T
    (Statics page, R3 and R5). The call is monomorphized. *)
 
 (* In type positions there is no ambiguity, so arguments follow the name

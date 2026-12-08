@@ -263,6 +263,25 @@ Reading list, roughly in order:
   `i32 + i32` stays a builtin, so the body of `i32`'s `add` can be
   `self + b`. Generic `a + b` under `T : Num` is not yet a call to `add`.
 
+## Operators
+
+*2026-12-08*
+
+- **One trait per operator, and the result is the same type.** `a + b` is
+  `a.add(b)` for a type that enforces `Add`. Rust's `Add<Rhs, Output>` needs
+  a second type parameter and an associated type. R1 has neither, so v1
+  cannot add an `i32` to a `u32` or add two references and return an owned
+  value.
+- **The prelude body is an intrinsic.** `enforce Add for i32` is not Z source
+  containing `+`. A user `enforce Add for pair` may write `self.x + rhs.x`,
+  which calls `i32`'s `add`. `self + rhs` in that body would call `pair`'s
+  own `add`.
+- **A bare `func<T>` carries no operations.** The body can move, store, pass
+  and return a `T`. `Copy` and `Add` are bounds. An unbounded `T` is not
+  copied, and `a + b` is an error there.
+- **Comparisons borrow.** `==` and `<` take `const *T` and return `bool`.
+  Taking `self: T` would consume a `String` just to compare it.
+
 ## Copy and coherence
 
 *2026-12-07*

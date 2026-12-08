@@ -167,6 +167,9 @@ trait_params    ::= "<" IDENTIFIER ">"
 (* No bound_list. A bound on this parameter is not grammar, decided
    2026-12-08 (R1, R10). *)
 trait_items     ::= ( trait_item ";" )*
+(* Zero or more. One trait may declare several methods, as Num does
+   with add and mul (R1). The names in one trait are distinct. An enforce
+   repeats every one of them (R2). *)
 trait_item      ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
                     [ ":" annotation ]
 

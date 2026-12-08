@@ -278,8 +278,8 @@ grammar is §3.
 
 | Rule | Statement |
 |------|-----------|
-| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter, and that parameter has no bound. `trait Add<T : Copy>` is a syntax error. Each item is a signature, `name: func(...) [: type];`, and has no body. |
-| R2 | `enforce Name for Type { ... }` gives each signature its body at `Type`. A type satisfies the trait only because an `enforce` names it. Matching function names on their own do not count. |
+| R1 | `trait Name<T> { ... }` declares a trait with exactly one type parameter, and that parameter has no bound. `trait Add<T : Copy>` is a syntax error. The body is a list of signatures, `name: func(...) [: type];`, and none has a body. The list may be empty, one item, or several. The names inside one trait are distinct. `T : Num` provides every method of `Num`. |
+| R2 | `enforce Name for Type { ... }` gives every signature its body at `Type`. A missing signature, or a name the trait does not list, is an error. A type satisfies the trait only because an `enforce` names it. Matching function names on their own do not count. |
 | R3 | A bound `T : Name` is satisfied when one `enforce` of `Name` covers the type (R5). The call is monomorphized: the compiler emits one specialized copy of the function for that type, using that `enforce` body. |
 | R4 | **Orphan.** An `enforce` may appear in a module only when that module defines the trait or defines the type after `for`. The prelude is such a module. The type after `for` is the whole type: a parameter buried inside an external type does not count. A later module cannot add `Copy` to a type defined elsewhere. |
 | R5 | **Overlap.** Two `enforce` blocks of the same trait that can cover one common type are an error. A blanket `enforce` overlaps a concrete one when some substitution of its parameters matches that concrete type. |
@@ -307,7 +307,25 @@ enforce Add for pair {
 
 let sum = func<T : Add>(a: T, b: T) : T { return a + b; };
 let id  = func<T>(a: T, b: T) : T { return a; };   // no bound; b is unused
+
+trait Num<T> {
+    add: func(self: T, rhs: T) : T;
+    mul: func(self: T, rhs: T) : T;
+};
+
+enforce Num for i32 {
+    add: func(self: i32, rhs: i32) : i32 { return self + rhs; };
+    mul: func(self: i32, rhs: i32) : i32 { return self * rhs; };
+};
+
+let scale = func<T : Num>(a: T, b: T) : T { return a.mul(a.add(b)); };
 ```
+
+`Num` is one trait with two methods. `scale` may call both because the bound
+is `Num`. An `enforce` that supplied only `add` would be rejected (R2).
+`self + rhs` in the `i32` body is the prelude `Add` operator, so it does not
+call `Num.add`. In `scale`, `a + b` is an error: `+` requires `Add` (R9), and
+`Num.add` is the method `a.add(b)`.
 
 | `self` | What `t.add(b)` passes | In the body |
 |--------|------------------------|-------------|
@@ -348,7 +366,8 @@ by R7. A user type that owns a resource through a raw pointer has to enforce
 `Drop`, and R6 then rejects `Copy`.
 
 `a + b` means `a.add(b)` when the type of `a` enforces `Add` and `b` has that
-same type. The result has that type. `u32 + i64` is an error. A conversion
+same type. The result has that type. A method named `add` on some other trait,
+such as `Num`, is not that operator. `u32 + i64` is an error. A conversion
 stays `i64::from`. The prelude enforces each arithmetic trait for every
 integer and float width, as an intrinsic: the body is not Z source, so it
 does not call itself. A user body that adds fields uses `+` on those fields,
@@ -446,7 +465,7 @@ Same-width sign changes are absent (`u8` to `i8`, `i32` to `u32`). So are `isize
 
 A second type parameter and an associated result type, as in Rust's `Add<Rhs, Output>`, are not part of R9.
 
-Still open, as writing rather than a new choice: the formal typing rules for R3 and R8–R12. The reading list is in [Insights](./insights.mdx), "Trait design: what to read".
+The formal rules for R1–R12 are in [Typing rules](./typing-rules.mdx), "Traits (layer 3)". K18 and K19 there were confirmed on 2026-12-08. A trait lists as many methods as it needs (R1), as `Num` does.
 
 ## Values of statements (decided)
 
@@ -510,9 +529,6 @@ endif;
 
 ## Next
 
-1. Write the formal layer 3 typing rules for bounds, method calls, operators
-   qualified calls and widening conversions. The decisions are R1–R12.
-   Nothing in that list is still a choice.
-2. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
-3. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
-   a control-flow graph (layer 4).
+1. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
+2. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
+   a control-flow graph (layer 4). R7 still gives `Drop` no method.

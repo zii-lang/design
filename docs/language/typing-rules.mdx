@@ -1,20 +1,20 @@
 ---
-title: Typing rules (layers 1 and 2)
+title: Typing rules (layers 1–3)
 sidebar_position: 4
 ---
 
 This page holds the formal typing rules. The decisions and explanations they implement are in [Statics](./statics.mdx). Rule names such as V5, M1 or L5 refer to that page.
 
 Layer 1 is the core language. Layer 2 adds generics, `option`, `result` and
-the operators `?`, `??` and `!!`. Traits and bounds (layer 3) and the
+the operators `?`, `??` and `!!`. Layer 3 adds traits (statics R1–R12). The
 ownership checks (layer 4) are not here. The rules are *declarative*: they
 say which typings are correct, not how to find them. How to find them is in
 "Inference algorithm" at the end.
 
 ## Choices made while writing these rules (decided 2026-12-05)
 
-These points were not covered by earlier decisions. They were proposed while
-writing the rules and are now all confirmed.
+K1–K17 were proposed while writing the layer 1–2 rules and are confirmed.
+K18 and K19 were confirmed on 2026-12-08.
 
 | # | Choice | Where |
 |---|--------|-------|
@@ -29,12 +29,14 @@ writing the rules and are now all confirmed.
 | K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
 | K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
 | K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
-| K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). Generic enums (`enum<T> : T`) wait for layer 3, because they need a bound such as "T is an integer type". | Declarations |
+| K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). Generic enums (`enum<T> : T`) are rejected: they need a bound meaning "integer type", and R1–R12 do not add one. | Declarations |
 | K13 | **Array sizes are integer literals.** `T[n]` needs a literal `n`. Constant expressions come later. | WF-Array |
 | K14 | **Equality in layers 1–2** covers numbers, `bool`, `char`, enums and pointers only. Comparing structs, `str` or `String` needs traits (layer 3). | T-Eq |
 | K15 | **Case names.** Cases are written `N::C`. Bare names work only for the prelude cases `Some`, `None`, `Ok` and `Err`. | T-Ctor |
 | K16 | **`when all` makes the `if` unit.** With independent clauses, several bodies may run, so there is no single value. | T-IfFull |
 | K17 | **`&>` needs a place.** `&>x`, `&>p.f`, `&>a[i]` and `&>*>p` are fine. `&>f()` is an error, because a temporary has no owner to borrow from. | T-AddrOf |
+| K18 | **Trait declarations are visible throughout the block.** `trait` and `enforce` are collected with the `type` declarations before the statements are checked, as K7 already does for types. An enforce may name a trait or a type written later in the same block. Two traits with the same name in one block are an error. | Traits (layer 3) |
+| K19 | **Operator method names.** The method is the trait name in lowercase: `add`, `sub`, `mul`, `div`, `rem`, `neg`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `bitnot`, `eq`. `Ord` stays `lt`, `le`, `gt`, `ge`. | T-TraitOp |
 
 ## Notation
 
@@ -54,18 +56,21 @@ writing the rules and are now all confirmed.
 Types       τ ::= ι | φ | bool | char | unit | never
                 | *τ | const *τ | τ[n] | τ → τ
                 | N<τ̄> | α
-Schemes     S ::= ∀ᾱ. τ                (ᾱ may be empty; then S is just τ)
+Schemes     S ::= ∀ᾱ. C ⇒ τ            (ᾱ may be empty)
+Bounds      C ::= · | Q α, C           (α one of the ᾱ; · means no bound)
 ```
 
-`str`, `String`, `option` and `result` are names `N` declared in the prelude.
-`→` is right-associative: `A → B → C` = `A → (B → C)`.
+`∀ᾱ. τ` abbreviates `∀ᾱ. · ⇒ τ`. `str`, `String`, `option` and `result` are
+names `N` declared in the prelude. `→` is right-associative:
+`A → B → C` = `A → (B → C)`. A trait name is `Q`.
 
 Contexts:
 
 | Context | Holds |
 |---------|-------|
 | Θ | Type declarations: `N<ᾱ> = struct {…}`, `enum {…}`, `vari {…}`, alias or opaque. |
-| Γ | Variables `x :μ S`, and the type variables in scope `α`. |
+| Ψ | Trait declarations and `enforce` blocks, plus the prelude traits Ψ₀. |
+| Γ | Variables `x :μ S`, the type variables in scope `α`, and bound facts `α : Q`. |
 | R | The return type of the enclosing function, or `·` at module level. |
 | L | The loop labels in scope, and whether we are inside a loop body. |
 
@@ -80,6 +85,8 @@ contexts it uses; the others pass through unchanged.
 | `Γ ⊢ s : τ ⊣ Γ′` | statement s has value type τ and leaves context Γ′ |
 | `Γ ⊢ p : τ ⇒ Δ` | pattern p matches type τ and binds Δ |
 | `Γ; H₀; H ⊢ c ⇒ Δ ⊣ H′` | condition c, with header types H₀ (all) and H (not yet consumed), binds Δ and leaves H′ |
+| `Γ; Ψ ⊢ τ : Q` | τ satisfies trait Q |
+| `⊢ Ψ ok` | the trait environment obeys R1, R2, R4, R5, R6 |
 
 ## Subsumption
 
@@ -145,7 +152,7 @@ block are collected into Θ. They can refer to each other and to themselves
   previous value + 1, and the first defaults to 0.
 - The names are distinct and the values are distinct.
 - Result: each `N::Cᵢ` has type N.
-- `enum<T>` is rejected in layers 1–2 (K12).
+- `enum<T>` is rejected (K12). Layer 3 does not add it.
 
 **Variant.** `type N = vari<ᾱ> [: ι] { C₁[(x̄₁ : Ā₁)] [= n₁], … }`
 - The case names are distinct. Γ, ᾱ ⊢ A ok for every payload type.
@@ -331,8 +338,8 @@ An out-of-bounds index is a run-time panic (dynamics).
 ─────────────────────────────────── (T-Assign)
 Γ ⊢ e₁ = e₂ : unit
 
-Γ ⊢ e₁ place mut : τ    Γ ⊢ e₁ ⊕ e₂ : τ  by T-Arith, T-Bit or T-Shift
-────────────────────────────────────────────────────────────────────── (T-CompAssign)
+Γ ⊢ e₁ place mut : τ    Γ ⊢ e₁ ⊕ e₂ : τ  by T-Arith, T-Bit, T-Shift or T-TraitOp
+────────────────────────────────────────────────────────────────────────────────── (T-CompAssign)
 Γ ⊢ e₁ ⊕= e₂ : unit
 ```
 
@@ -351,11 +358,13 @@ An out-of-bounds index is a run-time panic (dynamics).
 - The body's value is the return value (K2). A body ending in `return e;` has
   type never and fits B by T-Never.
 - `L = ∅`: `break` and `continue` can't cross into an enclosing function.
-- A bound `T : A + B` demands every trait in the list (statics R10). `func<T>`
-  with no bound is the unbounded form. Inside the body, values of type α can be
-  moved, stored, passed, returned, pointed to and matched. Copying one needs
-  the bound `α : Copy` (R6). An operator needs the bound for that operator
-  (R9). A bound on the trait parameter itself is a syntax error (R1).
+- A bound `T : A + B` is the constraint set C on the scheme (R10, T-FuncBounds).
+  `func<T>` with an empty C is the unbounded form. Inside the body, values of
+  type α can be moved, stored, passed, returned, pointed to and matched.
+  Copying one, calling a method, or using an operator needs the matching bound
+  fact `α : Q` (T-Bound, T-Method, T-TraitOp). A blanket `enforce` does not
+  add that fact (R10). A bound on the trait parameter itself is a syntax
+  error (R1).
 - Variables from enclosing scopes are visible in the body, which is how
   closures capture them (C1–C4). The ownership effects of capturing belong
   to layer 4.
@@ -407,6 +416,8 @@ Notes:
   polymorphic recursion).
 - A generic binding is implicitly const: P-Var requires a non-generic type,
   so it can't be assigned.
+- When e is `func<ᾱ | C>`, the scheme is `∀ᾱ. C ⇒ τ` (T-LetGenBounds). The
+  rule above is that case with C empty.
 
 ```
 ───────────────────────────── (T-TypeDecl)     ────────────────────────── (T-Label)
@@ -603,11 +614,303 @@ Without a turbofish, σ̄ is inferred.
 
 ```
 Θ = all type declarations of the module      each declaration is well formed      WF-Size holds
+Ψ = Ψ₀ plus every trait and enforce in the module      ⊢ Ψ ok
 Γ_rec = every module-level  let x = func…  binding, each with its type (K7)
 the statements are checked in order, starting from Γ_rec, with R = ·
 ──────────────────────────────────────────────────────────────────────────── (T-Module)
 ⊢ module ok
 ```
+
+`⊢ Ψ ok` is WF-Trait, WF-Enforce and WF-Overlap, below.
+
+## Traits (layer 3)
+
+These rules are R1–R12. A call site does not receive a dictionary. R5 leaves
+at most one `enforce` for a concrete type, and the compiler emits one
+specialized copy of a generic function for that type (R3). Copying, moving
+and dropping stay in layer 4; the rules here only say which types make those
+checks succeed.
+
+K18 and K19 are decided. They are rows in the choices table at the top of this page.
+
+Aliases are expanded before orphan, overlap, satisfaction and `Copy` (K6). A
+parameter that occurs only behind `*` still counts as occurring.
+
+Ψ₀ is the prelude. Its `enforce` blocks are exactly the ones statics lists
+for `Copy`, `Clone`, `Drop`, the operator traits and the R12 table. They are
+already accepted by the rules below. `String` enforces `Drop`. `*τ` and
+`const *τ` enforce `Copy` for every τ. `τ[n]` enforces `Copy` when τ does.
+No rule here adds `Eq` or `Ord` for `str` or `String`.
+
+### Declarations
+
+```
+trait Q<α> { mᵢ : func(xᵢ₁ : Aᵢ₁, …) [: Bᵢ] }ᵢ
+α has no bound
+the names mᵢ are distinct, and may be absent (a marker)
+each A and each B is well formed under α
+if xᵢ₁ is self, then Aᵢ₁ is α, *α or const *α, and no later parameter is self
+──────────────────────────────────────────────────────────────────────── (WF-Trait, R1, R8)
+Ψ(Q) = trait<α> { mᵢ : Aᵢ₁ → … → Bᵢ }
+```
+
+A missing return type is `unit`. A trait item has no body. The index i ranges
+over the whole list: zero items, one, or several. `Copy` and `Drop` are
+markers, so the list is empty. `Add` has one signature. `Num` has several,
+and the names inside that one trait are distinct:
+
+```z
+trait Num<T> {
+    add: func(self: T, rhs: T) : T;
+    mul: func(self: T, rhs: T) : T;
+};
+```
+
+`T : Num` satisfies T-Method for every one of those names. An `enforce` that
+writes `add` and omits `mul` fails WF-Enforce, because the item names must be
+exactly the mᵢ. The token `+` is not one of those names. T-TraitOp requires
+the trait `Add`, so a bound of `Num` alone does not type `a + b`.
+
+An `enforce` is written `enforce<β̄ | C> Q for σ { items }`. C empty and β̄
+empty is the concrete form `enforce Q for σ`.
+
+```
+Ψ(Q) = trait<α> { mᵢ : τᵢ }
+Orphan-Trait or Orphan-Type holds for Q and σ
+every β in β̄ occurs in σ
+each name in C is a trait in Ψ, with no duplicate that changes the set
+the item names are exactly the mᵢ
+each item's parameter and return types equal τᵢ with α replaced by σ
+each body type-checks by T-Func at that type, with β : Q′ in Γ for each Q′ β in C
+if Q is Copy, WF-Copy holds
+──────────────────────────────────────────────────────────────────────── (WF-Enforce, R2, R4)
+the enforce enters Ψ
+```
+
+The body cannot take its own `generic_params`. A marker's enforce has an
+empty body. The signature is the trait signature at σ, so `self: const *T`
+in the trait is `self: const *pair` in `enforce … for pair`.
+
+```
+Q is declared in this module
+──────────────────────────────── (Orphan-Trait, R4)
+enforce … Q for σ is local
+
+the outermost constructor of σ is a type this module declares
+──────────────────────────────────────────────────────────── (Orphan-Type, R4)
+enforce … Q for σ is local
+```
+
+The outermost constructor of `N<…>` is `N`. Of `*τ` or `const *τ` it is the
+pointer former. Of `τ[n]` it is the array former. Of a bare parameter it is
+not a type. The prelude module is the one that declares the primitive types,
+`option`, `result`, `String`, `str`, and the pointer and array formers. A
+user module does not. So `enforce<T> Copy for *T` is legal in the prelude and
+rejected elsewhere, and `enforce Add for i32` is rejected outside the
+prelude. `enforce Show for option<T>` is legal when `Show` is local
+(Orphan-Trait), even though `option` is not.
+
+```
+two distinct enforces of one Q, including a Clone derived by Clone-From-Copy
+enforce<β̄ | C> Q for σ     and     enforce<γ̄ | D> Q for ρ
+some substitutions give σ θ = ρ φ, and both C θ and D φ are satisfiable
+──────────────────────────────────────────────────────────────────────── (WF-Overlap, R5)
+Ψ is rejected
+```
+
+Satisfiable means some ground instance meets the bounds under a Ψ that
+already obeys WF-Copy. `Copy` and `Drop` together are not satisfiable, so
+`enforce<T : Copy> …` and `enforce<T : Drop> …` on the same shape do not
+overlap. A blanket `enforce<T> Q for T` overlaps every other enforce of Q.
+Unifying the two types after `for` is the check; when they do not unify,
+they do not overlap.
+
+```
+every component of τ satisfies Copy
+τ itself does not satisfy Drop
+──────────────────────────────────── (WF-Copy, R6)
+enforce Copy for τ is bitwise-legal
+```
+
+The components are the field types of a struct and the payload types of a
+vari, after substitution. An enum, a pointer and a primitive have none. An
+array `ρ[n]` has the component ρ. A type variable is a component, discharged
+only by a bound fact `α : Copy`. A pointer field is the component `*ρ`, which
+is `Copy` even when ρ enforces `Drop`. WF-Size orders the check: a field's
+`Copy` enforce is decided before the type that contains the field.
+
+```
+Ψ has a well-formed enforce<β̄ | C> Copy for σ
+──────────────────────────────────────────────────────────────── (Clone-From-Copy, R6)
+Ψ derives enforce<β̄ | C> Clone for σ
+    with clone : (const *σ) → σ
+```
+
+The derived body is the bitwise copy, not a Z expression. It occupies the
+`Clone` slot: a handwritten `enforce Clone` that covers a common type fails
+WF-Overlap. `Drop` has no items and derives nothing (R7). What runs when a
+`Drop` value is dropped is layer 4.
+
+### Satisfaction and bounds
+
+```
+α : Q ∈ Γ
+───────────── (T-Bound, R10)
+Γ; Ψ ⊢ α : Q
+
+Ψ has enforce<β̄ | C> Q for σ
+θ substitutes β̄, and σ θ = τ after alias expansion
+θ is the only such substitution
+Γ; Ψ ⊢ βᵢ θ : Q′ for each Q′ βᵢ in C
+──────────────────────────────────── (T-Sat, R2, R3)
+Γ; Ψ ⊢ τ : Q
+```
+
+T-Sat is for a type that is not a bare variable. A variable satisfies a trait
+only by T-Bound. `func<T> { … T's method … }` stays illegal when some blanket
+happens to cover every type.
+
+```
+Γ; Ψ ⊢ τ : Copy
+───────────────────────────── (T-CopyClone)
+Γ; Ψ ⊢ τ : Clone
+```
+
+The `Clone` method is the one Clone-From-Copy derived.
+
+```
+func<ᾱ | C>(x₁ : A₁, …) : B body
+C is Q₁ α, Q₂ α, … for parameters in ᾱ
+each name in C is a trait, the set ignoring repeats and order
+Γ′ = Γ, ᾱ, (α : Q for each fact in C), xᵢ :mut Aᵢ
+Θ; Γ′; Ψ; R = B; L = ∅ ⊢ body : B
+──────────────────────────────────────────────────────────────── (T-FuncBounds, R10)
+the function carries C
+```
+
+T-Func is this rule with C empty. The scheme is built by T-LetGen:
+
+```
+e = func<ᾱ | C>(…) …    ᾱ non-empty    Γ, x :const (∀ᾱ. C ⇒ τ) ⊢ e : τ
+ᾱ not free in Γ
+────────────────────────────────────────────────────────────────────── (T-LetGenBounds)
+Γ ⊢ let x = e; : unit ⊣ Γ, x :const ∀ᾱ. C ⇒ τ
+```
+
+The same C is allowed on a struct, enum, vari or `enforce` parameter. It is
+not allowed on the parameter of `trait` (WF-Trait).
+
+```
+Θ(N) has parameter bounds C
+Γ; Ψ ⊢ σᵢ : Q for each Q αᵢ in C
+──────────────────────────────────────────────── (WF-ArgBounds, R10)
+N<σ̄> is well formed only if WF-Named and this hold
+```
+
+```
+Γ ⊢ e : ∀ᾱ. C ⇒ ρ
+the σᵢ are monotypes, and Γ ⊢ σᵢ ok
+Γ; Ψ ⊢ σᵢ : Q for each Q αᵢ in C
+the arguments of the call and the expected type determine one such σ̄
+──────────────────────────────────────────────────────────────────── (T-Inst, R3)
+Γ ⊢ e : ρ[σ̄/ᾱ]
+```
+
+T-Var and T-Turbofish are T-Inst. An empty C imposes nothing. Two
+substitutions that both type-check are an ambiguity error. Monomorphization
+substitutes the chosen σ̄ into the single body that T-Sat selected.
+
+### Methods, operators, paths
+
+`e.m` is a field when τ has a field `m` (T-Field, P-Field). The trait method
+is not considered. `Q::m` still reaches it.
+
+```
+Γ ⊢ e : τ
+m is not a field of τ
+S = { Q | Γ; Ψ ⊢ τ : Q and Q has method m whose first parameter is self }
+S has exactly one element Q
+Q's parameter is instantiated to τ
+self's type A₁ is τ, *τ or const *τ
+e′ is e, &>e, or the borrow of type const *τ, and Γ ⊢ e′ : A₁
+ρ is the type after self, or unit → B when self was the only parameter
+──────────────────────────────────────────────────────────────── (T-Method, R8, R11)
+Γ ⊢ e.m : ρ
+```
+
+Zero candidates: `e.m` is not a method. Two or more: `e.m` is an error. A trait
+that lists `add` and `mul` contributes only the name being looked up, so
+`T : Num` types both `e.add` and `e.mul`. The parentheses are an ordinary
+call (T-App, T-App0). `s.clone` therefore has
+type `unit → s's type`, and `s.clone()` applies it. `t.add` has type
+`τ → τ`. The borrow uses T-AddrOf, T-AddrOfConst, T-ConstAddrOf and T-Const,
+so a temporary still cannot be borrowed (K17) and a `let const` receiver
+cannot be passed as `self: *τ` (M3). Whether the by-value receiver is copied
+or moved is layer 4.
+
+```
+Ψ(Q) has item m : A₁ → … → Aₙ → B in the trait parameter α
+──────────────────────────────────────────────────────── (T-TraitPath, R11)
+Γ ⊢ Q::m : ∀α. (α : Q) ⇒ A₁ → … → Aₙ → B
+```
+
+The receiver is an ordinary argument. `Show::show(&>x)` instantiates α from
+that argument's type and checks `α : Show`. `Add::add(x, y)` passes the value,
+because `self: T` is not a pointer. The path is not sugar for `x.show`: it
+does not insert `&`.
+
+Operators keep one intrinsic rule each for the prelude types already listed
+in T-Arith, T-Bit, T-Shift, T-Eq, T-Ord, T-Neg and T-BitNot. Those types do
+not also use T-TraitOp. A literal `-n` stays T-NegInt.
+
+| Token | Trait | Method | Result |
+|-------|-------|--------|--------|
+| `+` `-` `*` `/` `%` | `Add` `Sub` `Mul` `Div` `Rem` | `add` `sub` `mul` `div` `rem` | τ |
+| prefix `-` on a name | `Neg` | `neg` | τ |
+| `&` &#124; `^` | `BitAnd` `BitOr` `BitXor` | `bitand` `bitor` `bitxor` | τ |
+| `<<` `>>` | `Shl` `Shr` | `shl` `shr` | τ |
+| `~` | `BitNot` | `bitnot` | τ |
+| `==` | `Eq` | `eq` | `bool` |
+| `<` `<=` `>` `>=` | `Ord` | `lt` `le` `gt` `ge` | `bool` |
+
+`!=` is the negation of `==`. It has no trait. `&&`, `||`, `!`, `=`, `??`,
+`++`, `--`, `&>`, `*>`, `.` and `::` have no trait.
+
+```
+⊕ maps to Q and method m in the table
+Γ ⊢ e₁ : τ    and, when ⊕ is binary, Γ ⊢ e₂ : τ
+τ is not an intrinsic type for ⊕
+Γ; Ψ ⊢ τ : Q
+each operand is adjusted to the matching parameter type
+    by the same three rules as a receiver in T-Method
+the adjusted call has type ρ
+──────────────────────────────────────────────── (T-TraitOp, R9)
+Γ ⊢ e₁ ⊕ e₂ : ρ
+```
+
+A method call adjusts only the receiver (T-Method). An operator adjusts every
+operand. `a == b` borrows both sides, because both `Eq` parameters are
+`const *τ`. `a.eq(b)` borrows `a` only, so `b` must already have type
+`const *τ`. Unary `Neg` and `BitNot` use the same rule with one operand.
+Both shift operands have type τ. K19 names the methods.
+
+### Widening
+
+The source type of each R12 trait is the one in the statics table. The
+destination is the trait parameter. `from` has no `self`.
+
+```
+e = N::from(e₁)
+N names a type, and N::from is not a constructor or an enum member
+Γ ⊢ e₁ : σ
+exactly one R12 trait Q has source σ and Γ; Ψ ⊢ N : Q
+──────────────────────────────────────────────────── (T-From, R12)
+Γ ⊢ N::from(e₁) : N
+```
+
+`FromU8::from(e₁)` is T-TraitPath plus T-Inst, not T-From. The expected type
+supplies the destination. A pair that is not in the table has no `enforce`,
+so T-Sat fails for it. There is no cast.
 
 ## Inference algorithm
 
@@ -638,15 +941,21 @@ them:
    covers every value. The coverage check is the "usefulness" algorithm from
    Maranget, *Warnings for pattern matching* (JFP 2007). Any other form of
    condition counts as not exhaustive, so an `else` is needed for a value.
+7. **Traits.** Ψ is built before the statements (K18). WF-Copy walks field
+   types in WF-Size order, starting from Ψ₀. Overlap is unification of the
+   types after `for`, then a check that the bounds are satisfiable. A type
+   variable takes methods only from its bound facts. T-Inst runs where a
+   monotype is required; the arguments and the expected type must pick one
+   substitution.
 
-## Not covered by layers 1–2
+## Not covered yet
 
 | Gap | Waits for |
 |-----|-----------|
-| The spellings are R8, R9 and R11. The formal trait-resolution rules are still unwritten. Equality and ordering for `str` and `String` have no prelude `enforce` yet | Traits (layer 3) |
-| Bound-list syntax is R10. The formal check that a concrete type enforces every trait in the list is still unwritten. Generic enums | Traits (layer 3) |
-| Initialization before use, moves, borrows, drops. `Copy` itself is R6 | Ownership checker (layer 4) |
-| Widening conversions are R12 (`i32::from(a)`). The formal rule is still unwritten. Lossy conversions are not provided. There is no cast syntax. | Traits (layer 3) |
+| `enum<T> : T`. No trait in R1–R12 means "integer type" | A later decision |
+| The function a `Drop` enforce runs. R7 gives `Drop` no signature | Ownership checker (layer 4) |
+| Initialization before use, moves, borrows, drops. `Copy` is R6; these rules say when it holds | Ownership checker (layer 4) |
+| Prelude `Eq` and `Ord` for `str` and `String`. Resolution already covers an `enforce` once one exists | A later prelude `enforce` |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |
 

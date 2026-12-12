@@ -7,14 +7,15 @@ This page holds the formal typing rules. The decisions and explanations they imp
 
 Layer 1 is the core language. Layer 2 adds generics, `option`, `result` and
 the operators `?`, `??` and `!!`. Layer 3 adds traits (statics R1–R12). The
-ownership checks (layer 4) are not here. The rules are *declarative*: they
+ownership checks (layer 4) are not here. How a program that these rules
+accept actually runs is in [Dynamics](./dynamics.mdx). The rules are *declarative*: they
 say which typings are correct, not how to find them. How to find them is in
 "Inference algorithm" at the end.
 
 ## Choices made while writing these rules (decided 2026-12-05)
 
 K1–K17 were proposed while writing the layer 1–2 rules and are confirmed.
-K18 and K19 were confirmed on 2026-12-08.
+K18 and K19 were confirmed on 2026-12-08. K20 and K21 were decided on 2026-12-12.
 
 | # | Choice | Where |
 |---|--------|-------|
@@ -29,7 +30,7 @@ K18 and K19 were confirmed on 2026-12-08.
 | K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
 | K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
 | K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
-| K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). Generic enums (`enum<T> : T`) are rejected: they need a bound meaning "integer type", and R1–R12 do not add one. | Declarations |
+| K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). An enum has no type parameters. The tag type is the optional annotation after `enum`, and it is an integer type. | Declarations |
 | K13 | **Array sizes are integer literals.** `T[n]` needs a literal `n`. Constant expressions come later. | WF-Array |
 | K14 | **Equality in layers 1–2** covers numbers, `bool`, `char`, enums and pointers only. Comparing structs, `str` or `String` needs traits (layer 3). | T-Eq |
 | K15 | **Case names.** Cases are written `N::C`. Bare names work only for the prelude cases `Some`, `None`, `Ok` and `Err`. | T-Ctor |
@@ -37,6 +38,8 @@ K18 and K19 were confirmed on 2026-12-08.
 | K17 | **`&>` needs a place.** `&>x`, `&>p.f`, `&>a[i]` and `&>*>p` are fine. `&>f()` is an error, because a temporary has no owner to borrow from. | T-AddrOf |
 | K18 | **Trait declarations are visible throughout the block.** `trait` and `enforce` are collected with the `type` declarations before the statements are checked, as K7 already does for types. An enforce may name a trait or a type written later in the same block. Two traits with the same name in one block are an error. | Traits (layer 3) |
 | K19 | **Operator method names.** The method is the trait name in lowercase: `add`, `sub`, `mul`, `div`, `rem`, `neg`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `bitnot`, `eq`. `Ord` stays `lt`, `le`, `gt`, `ge`. | T-TraitOp |
+| K20 | **Variant cases.** A `vari` case is a unit name, a positional list in parentheses, or a brace list of real fields. A name in parentheses is a label. Brace fields are required by name when the value is built and when it is matched. Decided 2026-12-12. | T-VariLit, P-CtorFields |
+| K21 | **A skipped `return` does not type the block.** The block has type `never` only when control cannot fall off its end. A `goto` that can reach a label after a `never` statement makes the end reachable, so the type is the last statement's type. Decided 2026-12-12. | T-BlockDiverge |
 
 ## Notation
 
@@ -147,21 +150,20 @@ block are collected into Θ. They can refer to each other and to themselves
 - Result: Θ(N) = struct&lt;ᾱ> \{ f̄ : Ā \}.
 
 **Enum.** `type N = enum [: ι] { C₁ [= n₁], …, Cₖ [= nₖ] }`
-- The underlying type ι defaults to `u32` (K12).
+- The underlying type ι defaults to `u32` (K12). It is an integer type.
+- An enum has no type parameters and no payload.
 - Each nᵢ is an integer literal that fits ι. A member without `=` takes the
   previous value + 1, and the first defaults to 0.
 - The names are distinct and the values are distinct.
 - Result: each `N::Cᵢ` has type N.
-- `enum<T>` is rejected (K12). Layer 3 does not add it.
 
-**Variant.** `type N = vari<ᾱ> [: ι] { C₁[(x̄₁ : Ā₁)] [= n₁], … }`
-- The case names are distinct. Γ, ᾱ ⊢ A ok for every payload type.
-- The tag type ι defaults to `u32`. Discriminants follow the enum rule.
-- Result: constructor schemes
-  `N::C : ∀ᾱ. A₁ → … → Aₖ → N<ᾱ>` for a payload of k fields, and
-  `N::C : ∀ᾱ. N<ᾱ>` for no payload.
-- The payload field names (`r: T`) are documentation only; construction is
-  positional.
+**Variant.** `type N = vari<ᾱ> [: ι] { … }` (K20). The tag type ι defaults to `u32`. Discriminants follow the enum rule. Case names are distinct. Each case is one of:
+
+- **Unit.** `Blue`. `N::Blue : ∀ᾱ. N<ᾱ>`.
+- **Positional.** `Yellow(u32)` or `Some(value: T)`. The optional name is a label and is not part of the type. `N::C : ∀ᾱ. A₁ → … → Aₖ → N<ᾱ>` with k ≥ 1.
+- **Fields.** `Red { a: u32, b: u32 }`. The names are distinct and there is no default. This case has no function scheme. It is built and matched by field name (T-VariLit, P-CtorFields).
+
+Γ, ᾱ ⊢ A ok for every positional slot and every field. A case has at most one payload form.
 
 **Alias.** `type N = A`, where A is not a struct, enum or vari: N is the same
 type as A (K6). Aliases have no parameters.
@@ -217,8 +219,8 @@ of these rules.
 ──────────────────────────────────────────────────────────────────────── (T-Turbofish)
 Γ ⊢ x::<σ₁…σₘ> : τ[σ₁…σₘ, d_{m+1}…dₖ / ᾱ]
 
-Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     Γ ⊢ σ̄ ok
-─────────────────────────────────────────────── (T-Ctor)
+Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     the case is unit or positional     Γ ⊢ σ̄ ok
+─────────────────────────────────────────────────────────────────────────────── (T-Ctor)
 Γ ⊢ N::C : (A₁ → … → Aₖ → N<σ̄>)[σ̄/ᾱ]
 
 Θ(N) = enum { …, C, … }
@@ -226,8 +228,9 @@ of these rules.
 Γ ⊢ N::C : N
 ```
 
-With a turbofish, `N::<σ̄>::C` fixes σ̄. With k = 0, `N::C : N<σ̄>`. Under
-K15, a bare `Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
+With a turbofish, `N::<σ̄>::C` fixes σ̄. With k = 0, `N::C : N<σ̄>`. A brace
+case has no scheme here; `N::C { … }` is T-VariLit. Under K15, a bare
+`Some`, `None`, `Ok` or `Err` means `option::Some` and so on.
 
 ## Operators
 
@@ -428,13 +431,17 @@ Notes:
 Γ ⊢ { s₁ … sₙ } : τₙ ⊣ Γ          ({ } : unit)
 
 the same premises, and τᵢ = never for some i < n
-──────────────────────────────────────────────── (T-BlockDiverge)
+no goto can reach a label of this block after that statement
+──────────────────────────────────────────────── (T-BlockDiverge, K21)
 Γ ⊢ { s₁ … sₙ } : never ⊣ Γ
 ```
 
 The output context of a block is the outer Γ: its `let`s end at `}`.
-Statements after a never-typed statement are unreachable; that deserves a
-warning, not an error.
+When no `goto` reaches past the `never` statement, the later statements are
+unreachable: a warning, not an error, and the block has type `never`. When a
+`goto` can reach a later label, K21 keeps the type of the last statement, and
+that type has to match the context. `goto L; return "ok"; label L: 1;` inside
+a function that returns `string` is a type error, because the call yields `1`.
 
 ```
 R ≠ ·    Γ ⊢ e : R                         R = unit
@@ -560,15 +567,22 @@ loop.
 ─────────────────────────────────── (P-Lit)
 Γ ⊢ lit : τ ⇒ ∅
 
-Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     Γ ⊢ pᵢ : Aᵢ[σ̄/ᾱ] ⇒ Δᵢ     the dom Δᵢ disjoint
+Θ(N) = vari<ᾱ> { …, C(A₁…Aₖ), … }     the case is unit or positional
+Γ ⊢ pᵢ : Aᵢ[σ̄/ᾱ] ⇒ Δᵢ     the dom Δᵢ disjoint
 ─────────────────────────────────────────────────────────────────────────────────── (P-Ctor)
 Γ ⊢ C(p₁, …, pₖ) : N<σ̄> ⇒ Δ₁, …, Δₖ           (k = 0: written C, binds nothing)
+
+Θ(N) = vari<ᾱ> { …, C { f₁ : A₁, …, fₙ : Aₙ }, … }
+the pattern names exactly the fields f₁…fₙ, each once
+`fᵢ` binds fᵢ :mut Aᵢ[σ̄/ᾱ];  `fᵢ : pᵢ` gives Γ ⊢ pᵢ : Aᵢ[σ̄/ᾱ] ⇒ Δᵢ
+──────────────────────────────────────────────────────────────────────── (P-CtorFields, K20)
+Γ ⊢ C { f̄ } : N<σ̄> ⇒ the Δᵢ of those fields
 
 Θ(N) = enum { …, C, … }
 ───────────────────────── (P-Enum)
 Γ ⊢ N::C : N ⇒ ∅
 
-Γ ⊢ p : τ ⇒ Δ    p a constructor or enum pattern
+Γ ⊢ p : τ ⇒ Δ    p a vari or enum pattern
 ───────────────────────────────────────────────────── (P-Ptr, K9)
 Γ ⊢ p : *τ ⇒ *Δ          Γ ⊢ p : const *τ ⇒ const *Δ
 ```
@@ -609,6 +623,17 @@ the given fields g₁…gₖ are distinct and include every field without a defa
 ```
 
 Without a turbofish, σ̄ is inferred.
+
+```
+Θ(N) = vari<ᾱ> { …, C { f₁ : A₁, …, fₙ : Aₙ }, … }
+the given fields are exactly f₁…fₙ, each once, in any order
+Γ ⊢ eᵢ : Aᵢ[σ̄/ᾱ]
+─────────────────────────────────────────────────────────────── (T-VariLit, K20)
+Γ ⊢ N::<σ̄>::C { f₁ : e₁, …, fₙ : eₙ } : N<σ̄>
+```
+
+Without a turbofish, σ̄ is inferred. `Color::Red` is not a function. A
+positional case has no brace form, and a field case has no call form.
 
 ## Module
 
@@ -655,8 +680,8 @@ if xᵢ₁ is self, then Aᵢ₁ is α, *α or const *α, and no later parameter
 ```
 
 A missing return type is `unit`. A trait item has no body. The index i ranges
-over the whole list: zero items, one, or several. `Copy` and `Drop` are
-markers, so the list is empty. `Add` has one signature. `Num` has several,
+over the whole list: zero items, one, or several. `Copy` is a marker, so its
+list is empty. `Drop` has the one method in R7. `Add` has one signature. `Num` has several,
 and the names inside that one trait are distinct:
 
 ```z
@@ -732,8 +757,8 @@ every component of τ satisfies Copy
 enforce Copy for τ is bitwise-legal
 ```
 
-The components are the field types of a struct and the payload types of a
-vari, after substitution. An enum, a pointer and a primitive have none. An
+The components are the field types of a struct, the positional slots of a
+vari case, and the brace fields of a vari case, after substitution. An enum, a pointer and a primitive have none. An
 array `ρ[n]` has the component ρ. A type variable is a component, discharged
 only by a bound fact `α : Copy`. A pointer field is the component `*ρ`, which
 is `Copy` even when ρ enforces `Drop`. WF-Size orders the check: a field's
@@ -748,8 +773,9 @@ is `Copy` even when ρ enforces `Drop`. WF-Size orders the check: a field's
 
 The derived body is the bitwise copy, not a Z expression. It occupies the
 `Clone` slot: a handwritten `enforce Clone` that covers a common type fails
-WF-Overlap. `Drop` has no items and derives nothing (R7). What runs when a
-`Drop` value is dropped is layer 4.
+WF-Overlap. `Drop` has the signature in R7 and derives nothing. The compiler
+calls that method when the owner is dropped, then drops each remaining field.
+Which place is live at that point is layer 4.
 
 ### Satisfaction and bounds
 
@@ -828,7 +854,8 @@ is not considered. `Q::m` still reaches it.
 ```
 Γ ⊢ e : τ
 m is not a field of τ
-S = { Q | Γ; Ψ ⊢ τ : Q and Q has method m whose first parameter is self }
+S = { Q | Γ; Ψ ⊢ τ : Q and Q has method m whose first parameter is self
+         and m is not Drop.drop }
 S has exactly one element Q
 Q's parameter is instantiated to τ
 self's type A₁ is τ, *τ or const *τ
@@ -857,7 +884,8 @@ or moved is layer 4.
 The receiver is an ordinary argument. `Show::show(&>x)` instantiates α from
 that argument's type and checks `α : Show`. `Add::add(x, y)` passes the value,
 because `self: T` is not a pointer. The path is not sugar for `x.show`: it
-does not insert `&`.
+does not insert `&`. T-TraitPath does not apply to `Drop::drop`. The compiler
+inserts that call when the owner is dropped (R7).
 
 Operators keep one intrinsic rule each for the prelude types already listed
 in T-Arith, T-Bit, T-Shift, T-Eq, T-Ord, T-Neg and T-BitNot. Those types do
@@ -952,9 +980,7 @@ them:
 
 | Gap | Waits for |
 |-----|-----------|
-| `enum<T> : T`. No trait in R1–R12 means "integer type" | A later decision |
-| The function a `Drop` enforce runs. R7 gives `Drop` no signature | Ownership checker (layer 4) |
-| Initialization before use, moves, borrows, drops. `Copy` is R6; these rules say when it holds | Ownership checker (layer 4) |
+| Initialization before use, moves, borrows, drops. `Copy` is R6 and `Drop`'s signature is R7; these rules say when a value is live | Ownership checker (layer 4) |
 | Prelude `Eq` and `Ord` for `str` and `String`. Resolution already covers an `enforce` once one exists | A later prelude `enforce` |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |

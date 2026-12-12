@@ -247,21 +247,32 @@ field_list      ::= field ( "," field )* [ "," ]
 field           ::= IDENTIFIER ":" annotation [ "=" expression ]
 (* The "=" initializer gives a default value for the field. *)
 
-enum_type       ::= "enum" [ generic_params ] [ ":" annotation ]
+enum_type       ::= "enum" [ ":" annotation ]
                     "{" [ enum_member ( "," enum_member )* [ "," ] ] "}"
 enum_member     ::= IDENTIFIER [ "=" expression ]
+(* An enum is a bare tag. It has no type parameters and no payload
+   (decided 2026-12-12). The annotation is the tag type and defaults to
+   u32 (K12). *)
 
 vari_type       ::= "vari" [ generic_params ] [ ":" annotation ]
                     "{" [ vari_case ( "," vari_case )* [ "," ] ] "}"
-vari_case       ::= IDENTIFIER [ "(" [ payload_list ] ")" ] [ "=" expression ]
-payload_list    ::= payload_field ( "," payload_field )* [ "," ]
-payload_field   ::= IDENTIFIER ":" annotation
-(* Payload field names are documentation only: constructors take their
-   arguments by position, so `color::RGB(1, 2, 3)` (Statics page, T-Ctor). *)
-(* From the generics post:
+vari_case       ::= IDENTIFIER [ vari_payload ] [ "=" expression ]
+vari_payload    ::= "{" vari_fields "}"
+                  | "(" payload_list ")"
+vari_fields     ::= vari_field ( "," vari_field )* [ "," ]
+vari_field      ::= IDENTIFIER ":" annotation
+payload_list    ::= payload_slot ( "," payload_slot )* [ "," ]
+payload_slot    ::= [ IDENTIFIER ":" ] annotation
+(* A case is one of three forms (decided 2026-12-12). A brace payload is a
+   set of real fields: construction and patterns name every field
+   (T-VariLit, P-CtorFields). A parenthesized payload is positional. A name
+   before the colon is a label, not a field, which is why
+   `Some(value: T)` is called `Some(x)`. A case with neither payload is a
+   unit case. `vari<T>` stays: `option` and `result` are generic variants.
+   From the generics post, with a positional case:
        type color = vari<T = i32> : i32 {
            Red = 0xff0000,
-           RGB(r: T, g: T, b: T),
+           RGB(T, T, T),
        };                                                                  *)
 
 (* Ownership: mutability is expressed with `let const` and `const *T`, and
@@ -373,8 +384,11 @@ array_literal   ::= "[" [ expression ( "," expression )* [ "," ] ] "]"
    `{` always starts a block. A struct literal needs a type name first:
        point::<i32> { x: 1, y: 2, z: 3 }                                  *)
 struct_literal  ::= type_path "{" [ field_init ( "," field_init )* [ "," ] ] "}"
-type_path       ::= IDENTIFIER ( "::" IDENTIFIER )* [ turbofish ]
+type_path       ::= IDENTIFIER [ turbofish ] ( "::" IDENTIFIER [ turbofish ] )*
 field_init      ::= IDENTIFIER ":" expression
+(* The same braces build a struct or a vari case with fields (D-e).
+   `point::<i32> { x: 1 }` and `Color::<i32>::Red { a: 1, b: 2 }`.
+   A turbofish on a segment that has no type parameters is a static error. *)
 
 function_expr   ::= "func" [ generic_params ] "(" [ param_list ] ")"
                     [ ":" annotation ] block
@@ -447,20 +461,28 @@ function_condition ::= "[" [ expression ( "," expression )* ] "]" IDENTIFIER
    8a. Patterns
    =========================================================================
    Patterns appear only after `is`. They destructure `vari` values, including
-   the prelude types option<T> and result<T, E>. Struct patterns,
-   or-patterns and range patterns are not included yet.
+   the prelude types option<T> and result<T, E>. A brace pattern names the
+   fields of a vari case (K20). Patterns for struct types, or-patterns and
+   range patterns are not included yet.
    ========================================================================= *)
 
 pattern         ::= literal_pattern
-                  | name_pattern [ "(" [ pattern_list ] ")" ]
+                  | name_pattern [ pattern_args ]
+pattern_args    ::= "(" [ pattern_list ] ")"
+                  | "{" [ field_pattern_list ] "}"
 pattern_list    ::= pattern ( "," pattern )* [ "," ]
+field_pattern   ::= IDENTIFIER [ ":" pattern ]
+field_pattern_list ::= field_pattern ( "," field_pattern )* [ "," ]
 name_pattern    ::= IDENTIFIER ( "::" IDENTIFIER )*
 literal_pattern ::= [ "-" ] NUMERIC | STRING | CHAR | "true" | "false" | "null"
 
 (* Parsing does not decide what a name in a pattern is. The parser builds one
    name-pattern node, and name resolution decides:
-     - a name followed by "(": a constructor (Some(x), result::Err(e))
-     - a bare name that resolves to a nullary vari case: a constructor (None)
+     - a name followed by "(": a positional constructor (Some(x), Yellow(n))
+     - a name followed by "{": a field constructor (Color::Red { a, b }).
+       `a` binds the field; `a: x` matches the field against pattern x.
+       The checker requires every field of that case (P-CtorFields).
+     - a bare name that resolves to a unit vari case: a constructor (None)
      - `_`: a wildcard that binds nothing
      - any other bare name: a new binding
    Keeping this out of the parser preserves the rule that parsing never
@@ -504,7 +526,8 @@ literal_pattern ::= [ "-" ] NUMERIC | STRING | CHAR | "true" | "false" | "null"
         that starts with "when" is full_form without headers.
 
    D-e  A type_path followed by "{" in expression position is a
-        struct_literal. This is unambiguous because no production puts a
+        struct_literal: a struct (T-Struct) or a vari case with fields
+        (T-VariLit). This is unambiguous because no production puts a
         block directly after an expression: conditions are separated from
         their bodies by "=>", and a function's return type is an annotation,
         not an expression.

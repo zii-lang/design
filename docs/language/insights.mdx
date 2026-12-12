@@ -1,6 +1,6 @@
 ---
 title: Design insights
-sidebar_position: 6
+sidebar_position: 8
 ---
 
 These are the explanatory notes ("insights") from the design sessions, grouped
@@ -402,6 +402,55 @@ Reading list, roughly in order:
   are typed with an input list H of unconsumed header types and an output
   list H′. That is the same technique used for linear and session types,
   where a judgment tracks resources that each use consumes.
+
+## Variant fields and Drop
+
+*2026-12-12*
+
+- **An enum is a bare tag.** It has no type parameters and no payload. The
+  `<T>` that the grammar used to allow on `enum` was leftover from before
+  K12. The tag type stays `u32` unless the declaration writes another
+  integer type.
+- **A vari has three case forms.** Braces are real fields, required by name
+  when building and when matching, and that constructor is not a function.
+  Parentheses are positional, and a name written there is a label, which is
+  why `Some(value: T)` is still `Some(x)`. A case with neither is a unit
+  case. `vari<T>` stays, because `option` and `result` are generic.
+- **`Drop` has one method, and source cannot call it.** The signature is
+  `drop: func(self: *T)`. The compiler calls it at the end of an owner, then
+  drops the remaining fields. `t.drop()` would not consume the owner.
+
+## Dynamics
+
+*2026-12-12*
+
+- **Big-step evaluation covers `?` without a frame stack.** `e?` on `None` or
+  `Err` is the same outcome as `return`. The function rule turns that outcome
+  into the call's result. A small-step machine with one frame per call is the
+  same relation split into steps, which is what the safety sentence on the
+  error-handling page asks for.
+- **Panic stays an abort.** Integer overflow, division by zero, a bad shift,
+  an index outside the array and a null dereference are written as panic
+  (EC2, decided 2026-12-12) so a well-typed program is never stuck. Floats stay
+  IEEE-754. Panic does not run `Drop`, because the language already has no
+  unwinding.
+- **`when all` is not an else-if.** Ordinary clauses stay first-match. An
+  `all` clause still runs when its condition is true. The `if` yields unit
+  because more than one body may have run (K16). A loop's `else` runs only
+  when the iteration matched nothing, so `break` skips it (EC3, decided 2026-12-12).
+
+## Safety
+
+*2026-12-12*
+
+- **Type safety is not memory safety.** Progress and preservation say a typed
+  program yields a value, panics, or diverges. They do not say a moved value
+  is unread or that `Drop` runs once. Those are layer 4.
+- **A skipped `return` does not type the block (K21).** `goto L` around
+  `return "ok"` still yields the last statement. If that statement is `1`
+  and the function promised a `string`, the program is a type error, because
+  the `return` did not run. The block is `never` only when nothing jumps
+  past the `never` statement.
 
 ## Mechanizing the rules
 

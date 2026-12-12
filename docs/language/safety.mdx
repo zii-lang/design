@@ -1,0 +1,173 @@
+---
+title: Safety (layers 1–2)
+sidebar_position: 6
+---
+
+This page is the argument that a well-typed program does not get stuck. It
+uses the typing rules and the [Dynamics](./dynamics.mdx). It is not a
+machine-checked proof. Memory safety is not part of it: moves, borrows and
+`Drop` are layer 4.
+
+The program this argument talks about is the one after monomorphization.
+Trait search is already finished, and each call is an ordinary call (R3, R5).
+Type arguments are already erased.
+
+## Theorem
+
+A location in the store is either empty or holds a value. The store Σ is
+**typed by Γ** when every variable in Γ names a location, and every value
+that is present has the type Γ gives that variable. An empty location is
+allowed. Loading it panics.
+
+**Soundness.** Suppose `Γ; R; L ⊢ e : τ` and Σ is typed by Γ. Then evaluating
+`e` either diverges or ends in one of these:
+
+| Outcome | Obligation |
+|---------|------------|
+| `val(v)` | `v` has type `τ` |
+| `panic` | none. Panic is terminal |
+| `ret(v)` | `R` is not empty, and `v` has type `R` |
+| `break(ℓ)` or `cont(ℓ)` | that loop is in `L`. `ℓ` may be empty, meaning the innermost loop |
+| `goto(ℓ)` | `ℓ` is a label of this function that K10 allows |
+
+A whole module has no return type and is not inside a loop. `return`,
+`break`, `continue` and `goto` are rejected there by the typing rules, or
+`goto` is caught by the block that contains its label. So a module diverges,
+panics, or finishes. That is the sentence on the
+[error-handling](./error-handling.mdx) page: a typed term is a value, or it
+steps, or it is panic. Divergence is an infinite sequence of steps, not a
+fourth kind of finished state.
+
+## Canonical forms
+
+A value that has a type has this shape. This is the lemma the operator and
+call rules rely on.
+
+| Type of `v` | Shape |
+|-------------|--------|
+| `bool` | `true` or `false` |
+| an integer type | an integer inside that type's range |
+| `f32` or `f64` | an IEEE-754 value, including infinities and `NaN` |
+| `char` | one byte |
+| `unit` | `unit` |
+| `never` | no value has this type |
+| `*τ` or `const *τ` | `null`, or `ptr(π)` whose slot has type `τ` |
+| `τ[n]` | an array of `n` values of type `τ` |
+| a struct | one value per field, each of the field's type |
+| an enum | `tag(d)` for a discriminant of that enum |
+| a vari | `case(d, …)` for a case of that vari, with payloads of the case's types |
+| `A → B` | a closure whose body was checked at `B`, or a positional constructor with that arity |
+| `str` | a byte string |
+
+`never` has no values. A `return`, `break`, `continue` or `goto` is typed
+`never` and does not produce one. `T-Never` is what lets that statement sit
+where a value type was required: the statement never delivers a value there.
+
+## Progress
+
+One step is one of these: evaluate the next subexpression in left-to-right
+order (EC1); apply the evaluation rule once every needed subexpression is a
+value; or propagate `panic` or an abrupt outcome to the handler that catches
+it. A configuration that is not a value, is not panic, and cannot take a
+step is stuck.
+
+**Progress.** Under the assumptions of the theorem, a configuration that is
+not a value and is not panic can take a step, or the evaluation diverges by
+taking steps forever.
+
+The ordinary cases are the same shape. The typing rule names the types of
+the subexpressions. By induction those subexpressions are values, panic,
+diverge, or an abrupt outcome. Panic and abrupt outcomes propagate, and that
+propagation is a step. When they are values, canonical forms give the shape
+the evaluation rule requires, and that rule takes a step.
+
+These are the cases where the step is panic rather than a value, and where
+that panic is what keeps the configuration from being stuck (EC2):
+
+| Situation | Why it is not stuck |
+|-----------|---------------------|
+| Integer `+`, `-`, `*`, `/`, `%`, `<<`, `++`, `--` cannot represent the result. `/` or `%` by zero. A shift count outside the bit width | panic |
+| Index outside the array, `*>` of `null`, a pointer pattern on `null` | panic |
+| Load of an empty location, including a module-level function called before its `let` | panic. Layer 4 is what will reject this at compile time |
+| `!!` on `None` or `Err` | panic |
+| A float operation | always yields a float. No panic |
+
+Calls are the other case that needs a line of its own. A value of function
+type is a closure or a constructor, so the application has a function to
+enter. Too few arguments yield the remaining closure (`K1`). The body is a
+step. `ret` from the body or from `?` is caught at that call and becomes the
+call's value (`T-Return`, `T-TryOpt`, `T-TryRes`).
+
+`if` and `loop` test conditions. A failed pattern is a failed condition, not
+a stuck term. EC3 says which bodies run. A `loop` that never finishes is
+divergence, which progress allows: each iteration is a step.
+
+## Preservation
+
+**Preservation.** If a typed configuration takes a step to `val(v)`, then
+`v` has the type of the term that stepped. If it steps to `ret(v)`, `v` has
+the enclosing function's return type. A step to `panic` ends the argument.
+A step that only goes inside a subexpression keeps the type. The store after
+a non-panic step is typed by the context the step produces.
+
+The reasons, by group:
+
+- **Operators.** Both sides have the operand type. The result is either a
+  value of the result type, or panic. `&&`, `||` and `??` skip the right
+  operand only in the cases where the left operand already determines a
+  result of the result type.
+- **Assignment and `++`.** The place and the value have the same type
+  (`T-Assign`). The stored value is that type, so the store stays typed.
+  The result of `=` is `unit`. The result of `++` or `--` is the integer
+  that was loaded or stored, which has the place's type.
+- **Calls.** The argument is stored at the parameter's type. The body was
+  checked at the result type (`T-Func`). `val` and `ret` from the body are
+  both that result type, and the call yields it. A partial application is a
+  closure of the remaining arrow type.
+- **`?`.** `Some` and `Ok` yield the inner value, which is the type of `e?`.
+  `None` and `Err` become `ret` of a value of type `R`. They are not values
+  of the type of `e?`, and they do not have to be: they leave the function.
+- **Patterns.** A successful pattern binds names at the types `P-Ctor`,
+  `P-CtorFields` and `P-Ptr` give. The clause body was checked under those
+  bindings. A failing pattern binds nothing.
+- **`if`.** When the `if` has a branch type (V5), exhaustiveness or `else`
+  supplies one body of that type, and that body's value is the result. The
+  exhaustiveness check is the one in the typing rules (Maranget). When the
+  `if` has type `unit` (V6, or K16 because a clause uses `all`), a `val`
+  from a body is discarded and the `if` yields `unit`. An abrupt outcome is
+  not discarded.
+- **`loop`.** The result is `unit` (V8). Body values are discarded. `break`
+  of this loop yields `unit`. `continue` starts another iteration, which is
+  the same typed configuration.
+- **Aggregates.** Each field or element is evaluated at the type the
+  declaration gives it, then stored. A struct default was checked at the
+  field's type in the empty environment.
+
+## Goto past `never` (K21, decided 2026-12-12)
+
+A `never` statement types the block as `never` only when every execution of
+the block hits it. `T-BlockDiverge` therefore does not apply when a `goto`
+can reach a label after that statement. The block then has the last
+statement's type, and that type has to match the context.
+
+```z
+let f = func() : string {
+    goto L;
+    return "ok";
+    label L:
+    1;
+};
+```
+
+`return "ok"` does not run. The call yields `1`, which is not a `string`, so
+this is a type error. A `never` statement that nothing jumps past still makes
+the rest a warning, and the block stays `never`.
+
+## What this does not claim
+
+| Not claimed | Why |
+|-------------|-----|
+| Memory safety | Layer 4. These rules copy values and do not run `Drop`. Panic does not unwind. |
+| Termination | A `loop` or a recursive call may diverge. That is not a stuck state. |
+| Determinism of every float | EC1 picks the next subexpression. Two IEEE results are not compared here. |
+| A proof assistant script | The cases above are the argument. A Lean model of a small core can be checked against them later. |

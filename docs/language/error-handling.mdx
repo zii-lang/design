@@ -1,6 +1,6 @@
 ---
 title: Option, result and error handling
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 Status: design notes as of 2026-11-29. The syntax is normative in [Grammar](./grammar.mdx).
@@ -93,7 +93,7 @@ Restrictions for the first version:
 ## Panic and safety
 
 Panic is a terminal state, `panic(msg)`. It is not a stuck state. The safety
-theorem will read:
+argument is in [Safety](./safety.mdx). The intended theorem reads:
 
 > If ⊢ e : τ, then e is a value, or e steps, or e is `panic`.
 

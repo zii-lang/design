@@ -397,14 +397,16 @@ bitwise, comparison and shift operations on the built-in numeric types, on
 user bodies. `Copy`'s `clone` is the same copy these rules already perform
 when a value is stored. `Drop.drop` is not called.
 
-## What a safety argument will use
+## Relation to safety
 
-[Error handling](./error-handling.mdx) states the intended theorem: if `⊢ e : τ`,
-then e is a value, or e steps, or e is panic. In this judgment that sentence
-is: a finite derivation ends in `val` or `panic`, and an evaluation with no
-finite derivation diverges. `ret`, `break`, `continue` and `goto` occur only
-inside a function or a loop that the typing rules allow, and the rules above
-catch them there, so they are not outcomes of a whole program.
+The argument that a typed program does not get stuck is in
+[Safety](./safety.mdx). In this judgment, a finite derivation ends in a
+value, an abrupt outcome, or panic, and an evaluation with no finite
+derivation diverges. `ret`, `break`, `continue` and `goto` are caught by the
+function, loop or block the typing rules name, so they are not outcomes of a
+whole module. K21 keeps a block from being typed `never` when a `goto` can
+reach past the `never` statement, so the value that falls off the end has the
+type the checker used.
 
 The small-step form with one frame per call is the same relation, split into
 single steps. `ret` is the step that pops a frame. Panic is a terminal state,
@@ -415,6 +417,5 @@ not a stuck one.
 | Gap | Where it goes |
 |-----|----------------|
 | Which places are live, when a copy is a move, when `Drop.drop` runs | Layer 4. Panic still does not unwind. |
-| The proof that a well-typed program does not get stuck | A safety argument |
 | `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
 | The payload of a panic, if `!!` on `Err(x)` ever carries `x` | The open question on the error-handling page |

@@ -15,7 +15,7 @@ say which typings are correct, not how to find them. How to find them is in
 ## Choices made while writing these rules (decided 2026-12-05)
 
 K1–K17 were proposed while writing the layer 1–2 rules and are confirmed.
-K18 and K19 were confirmed on 2026-12-08. K20 was decided on 2026-12-12.
+K18 and K19 were confirmed on 2026-12-08. K20 and K21 were decided on 2026-12-12.
 
 | # | Choice | Where |
 |---|--------|-------|
@@ -39,6 +39,7 @@ K18 and K19 were confirmed on 2026-12-08. K20 was decided on 2026-12-12.
 | K18 | **Trait declarations are visible throughout the block.** `trait` and `enforce` are collected with the `type` declarations before the statements are checked, as K7 already does for types. An enforce may name a trait or a type written later in the same block. Two traits with the same name in one block are an error. | Traits (layer 3) |
 | K19 | **Operator method names.** The method is the trait name in lowercase: `add`, `sub`, `mul`, `div`, `rem`, `neg`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `bitnot`, `eq`. `Ord` stays `lt`, `le`, `gt`, `ge`. | T-TraitOp |
 | K20 | **Variant cases.** A `vari` case is a unit name, a positional list in parentheses, or a brace list of real fields. A name in parentheses is a label. Brace fields are required by name when the value is built and when it is matched. Decided 2026-12-12. | T-VariLit, P-CtorFields |
+| K21 | **A skipped `return` does not type the block.** The block has type `never` only when control cannot fall off its end. A `goto` that can reach a label after a `never` statement makes the end reachable, so the type is the last statement's type. Decided 2026-12-12. | T-BlockDiverge |
 
 ## Notation
 
@@ -430,13 +431,17 @@ Notes:
 Γ ⊢ { s₁ … sₙ } : τₙ ⊣ Γ          ({ } : unit)
 
 the same premises, and τᵢ = never for some i < n
-──────────────────────────────────────────────── (T-BlockDiverge)
+no goto can reach a label of this block after that statement
+──────────────────────────────────────────────── (T-BlockDiverge, K21)
 Γ ⊢ { s₁ … sₙ } : never ⊣ Γ
 ```
 
 The output context of a block is the outer Γ: its `let`s end at `}`.
-Statements after a never-typed statement are unreachable; that deserves a
-warning, not an error.
+When no `goto` reaches past the `never` statement, the later statements are
+unreachable: a warning, not an error, and the block has type `never`. When a
+`goto` can reach a later label, K21 keeps the type of the last statement, and
+that type has to match the context. `goto L; return "ok"; label L: 1;` inside
+a function that returns `string` is a type error, because the call yields `1`.
 
 ```
 R ≠ ·    Γ ⊢ e : R                         R = unit

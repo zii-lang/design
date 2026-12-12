@@ -1,6 +1,6 @@
 ---
 title: Design insights
-sidebar_position: 7
+sidebar_position: 8
 ---
 
 These are the explanatory notes ("insights") from the design sessions, grouped
@@ -438,6 +438,19 @@ Reading list, roughly in order:
   `all` clause still runs when its condition is true. The `if` yields unit
   because more than one body may have run (K16). A loop's `else` runs only
   when the iteration matched nothing, so `break` skips it (EC3, decided 2026-12-12).
+
+## Safety
+
+*2026-12-12*
+
+- **Type safety is not memory safety.** Progress and preservation say a typed
+  program yields a value, panics, or diverges. They do not say a moved value
+  is unread or that `Drop` runs once. Those are layer 4.
+- **A skipped `return` does not type the block (K21).** `goto L` around
+  `return "ok"` still yields the last statement. If that statement is `1`
+  and the function promised a `string`, the program is a type error, because
+  the `return` did not run. The block is `never` only when nothing jumps
+  past the `never` statement.
 
 ## Mechanizing the rules
 

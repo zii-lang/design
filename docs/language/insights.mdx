@@ -403,6 +403,23 @@ Reading list, roughly in order:
   list H′. That is the same technique used for linear and session types,
   where a judgment tracks resources that each use consumes.
 
+## Variant fields and Drop
+
+*2026-12-12*
+
+- **An enum is a bare tag.** It has no type parameters and no payload. The
+  `<T>` that the grammar used to allow on `enum` was leftover from before
+  K12. The tag type stays `u32` unless the declaration writes another
+  integer type.
+- **A vari has three case forms.** Braces are real fields, required by name
+  when building and when matching, and that constructor is not a function.
+  Parentheses are positional, and a name written there is a label, which is
+  why `Some(value: T)` is still `Some(x)`. A case with neither is a unit
+  case. `vari<T>` stays, because `option` and `result` are generic.
+- **`Drop` has one method, and source cannot call it.** The signature is
+  `drop: func(self: *T)`. The compiler calls it at the end of an owner, then
+  drops the remaining fields. `t.drop()` would not consume the owner.
+
 ## Mechanizing the rules
 
 *2026-12-05*

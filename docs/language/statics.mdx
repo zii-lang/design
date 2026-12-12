@@ -253,6 +253,33 @@ g();
 print(n);                              // prints 0
 ```
 
+## Enums and variants (decided 2026-12-12)
+
+An `enum` is a bare tag. It has no type parameters and no payload. The tag type defaults to `u32` (K12). A negative member needs a signed tag type, `enum : i32`.
+
+A `vari` keeps its type parameters. `option<T>` and `result<T, E>` are generic variants. Each case is one of three forms (K20):
+
+```z
+type Color = vari {
+    Red { a: u32, b: u32 },
+    Blue,
+    Yellow(u32),
+};
+
+let c = Color::Red { a: 1, b: 2 };
+let y = Color::Yellow(7);
+
+if c
+    when is Color::Red { a, b } => use(a, b);
+    when is Color::Blue         => other();
+    when is Color::Yellow(n)    => use(n);
+endif;
+```
+
+`Red` is a set of fields. The constructor names every field, and so does the pattern. `Color::Red` is not a function. `a` is read by naming it in the pattern. `c.a` has no type, because `Blue` has no `a`.
+
+`Yellow(u32)` is positional. `Yellow(n: u32)` is the same case: `n` is a label. The call is `Color::Yellow(7)` and the pattern is `Color::Yellow(n)`. `Some(value: T)` works the same way. `Blue` is a unit case.
+
 ## Traits (widening conversions decided 2026-12-08)
 
 Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
@@ -284,10 +311,10 @@ grammar is §3.
 | R4 | **Orphan.** An `enforce` may appear in a module only when that module defines the trait or defines the type after `for`. The prelude is such a module. The type after `for` is the whole type: a parameter buried inside an external type does not count. A later module cannot add `Copy` to a type defined elsewhere. |
 | R5 | **Overlap.** Two `enforce` blocks of the same trait that can cover one common type are an error. A blanket `enforce` overlaps a concrete one when some substitution of its parameters matches that concrete type. |
 | R6 | `Copy` is a prelude trait with no signatures. `let b = a` is the copy (O4). The `enforce` is rejected unless every field the type contains enforces `Copy`, including every case of an enum or vari, and the type does not enforce `Drop`. Enforcing `Copy` also enforces `Clone`. The supplied signature is `clone: func(self: const *T) : T` (R8). |
-| R7 | `Drop` is the prelude trait for extra cleanup. O3 still drops every owner without an `enforce`. The prelude enforces `Drop` for `String`, which is what keeps `String` from enforcing `Copy`. A type that contains a `Drop` field is dropped field by field without its own `enforce`. |
-| R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. |
+| R7 | `Drop` is the prelude trait `drop: func(self: *T)`, returning unit. The body cannot fail. The compiler calls it when an owner is dropped (O3), then drops each remaining field. The body may read those fields. Source cannot call `t.drop()` or `Drop::drop`, because `self: *T` does not consume the owner. An early drop is `let _ = e`. O3 still drops every owner that has no `enforce`. The prelude enforces `Drop` for `String` as an intrinsic, which keeps `String` from enforcing `Copy`. A type that contains a `Drop` field is dropped field by field without its own `enforce`. |
+| R8 | `self` is a keyword, and it is the receiver when it is the first parameter of a trait signature. The enforce function repeats it. `t.name(args)` passes `t` as `self` when `name` is not a field of `t`. `t.name` is the remaining curried function (K1). A signature whose first parameter is not `self` has no method call. `Drop.drop` is not a method call (R7). |
 | R9 | Each overloadable operator is a prelude trait with one type parameter. Both operands have that type, except comparisons, which borrow and return `bool`. The operator token means the method call. Precedence stays the grammar's. No new operator tokens. |
-| R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, an enum, a vari, an `enforce`). It is not allowed on `trait_params` (R1). |
+| R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, a vari, an `enforce`). An enum has no type parameters (K12). It is not allowed on `trait_params` (R1). |
 | R11 | Defining the same method name on two traits is legal. The error is at the call. `t.name(args)` is an error when more than one enforced trait of `t`'s type has that method. The explicit call is `Name::name(receiver, args)`, and the receiver is written the way R8 would pass `t`: the value itself for `self: T`, and `&>t` for `self: *T` or `self: const *T` (M3, M4). One matching trait keeps the short call. A field of that name still wins on `t.name` (R8). The path form reaches the trait anyway. |
 | R12 | A widening conversion is a prelude trait per source type, `FromU8<T>` and the rest of the table below. `from` takes the source value and returns `T`. It has no `self`. The prelude enforces it only where every source value fits in the destination, as an intrinsic. `Dest::from(src)` is that method when the argument type selects exactly one `from` enforced for `Dest`. `FromU8::from(src)` is the same call (R11). There is no cast. Lossy conversions are not provided. |
 
@@ -531,4 +558,4 @@ endif;
 
 1. Write the dynamics (`DYNAMICS.md`) for layers 1–2.
 2. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
-   a control-flow graph (layer 4). R7 still gives `Drop` no method.
+   a control-flow graph (layer 4). R7 gives `Drop` its signature. The algorithm still decides which place is live when that call runs.

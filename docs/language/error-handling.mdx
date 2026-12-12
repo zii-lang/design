@@ -33,7 +33,8 @@ type result = vari<T, E> {
 
 The type checker only needs general rules for generic sum types. The three
 operators below are the only places where it treats `option` and `result`
-specially.
+specially. `value` and `error` are positional labels (K20). The call stays
+`Some(x)`, and a brace case is a different form.
 
 ## Consuming values
 

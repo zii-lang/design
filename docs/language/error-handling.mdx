@@ -1,11 +1,11 @@
 ---
 title: Option, result and error handling
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 Status: design notes as of 2026-11-29. The syntax is normative in [Grammar](./grammar.mdx).
-The typing and evaluation rules below are informal sketches for the statics and
-dynamics work, not final rules.
+The typing sketches below are informal. The evaluation rules are normative in
+[Dynamics](./dynamics.mdx).
 
 ## Decisions
 
@@ -97,10 +97,11 @@ theorem will read:
 
 > If ⊢ e : τ, then e is a value, or e steps, or e is `panic`.
 
-Panic covers `!!` on None/Err. It is also the intended outcome for other
-checked runtime failures such as an out-of-bounds index or division by zero,
-though that part is not decided yet. `e?` needs `return` in the dynamics, so
-the small-step semantics needs evaluation contexts with function frames.
+Panic covers `!!` on None/Err. Division by zero, a shift that does not fit,
+an out-of-bounds index and a null dereference are panic in
+[Dynamics](./dynamics.mdx) (EC2, decided 2026-12-12). `e?` is a `return` outcome in that
+big-step judgment. The small-step form with one frame per call is the same
+relation split into single steps.
 
 ## Open questions
 

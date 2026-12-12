@@ -1,0 +1,420 @@
+---
+title: Dynamics (layers 1–2)
+sidebar_position: 5
+---
+
+This page says how a program runs. The typing rules say which programs are
+accepted. A program that those rules reject has no evaluation.
+
+The judgment is big-step. It yields a value, an abrupt outcome, or panic, or
+the evaluation diverges and has no derivation. Layers 1–2 are covered, plus
+the calls that remain after traits are monomorphized. Trait search, the
+ownership checker, and `Drop` are not evaluated here.
+
+## Choices made while writing these rules
+
+These four were confirmed on 2026-12-12. Everything else on this page is the
+evaluation of a rule that was already decided. `&&`, `||` and `??` already
+skip their right operand. `?` and `!!` already have their outcomes in
+[Error handling](./error-handling.mdx).
+
+| # | Choice | Status |
+|---|--------|--------|
+| EC1 | **Left to right.** Operands of a call, of a binary operator other than `&&`, `||` and `??`, of an array, and of a struct or vari literal are evaluated left to right. A place is evaluated before the value stored into it. Written fields run in source order. A struct field's default runs after those, in declaration order, and it sees no local variables. | decided 2026-12-12 |
+| EC2 | **Runtime failures are panic.** Panic if an integer `+`, `-`, `*`, `/`, `%`, `<<` or `++`/`--` cannot represent its result, if `/` or `%` has a zero divisor, if a shift count is negative or not less than the bit width, if an index is outside the array, or if a pointer used by `*>` or by a pointer pattern is `null`. `/` truncates toward zero, and `a == (a / b) * b + (a % b)` when `b` is not zero (`%` takes the sign of `a`). `>>` on a signed value replicates the sign bit. Floats are IEEE-754, including equality (`NaN` equals nothing, `−0` equals `+0`), and a float operation does not panic. | decided 2026-12-12 |
+| EC3 | **Clauses.** Ordinary `when` clauses are first-match: the first true one runs, and later ordinary clauses are not tested. A `when all` clause runs whenever its own condition is true, in source order, whether or not an ordinary clause runs. `else` runs only when no clause ran. A `loop` repeats while a clause ran. `break` leaves the loop and does not run its `else`. `continue` starts the next iteration. | decided 2026-12-12 |
+| EC4 | **`goto`.** It transfers to that label in the same function. Statements it skips do not run. A `let` it lands on runs again and rebinds the name. Leaving a loop this way does not run the loop's `else`. | decided 2026-12-12 |
+
+Whether `!!` on `Err(x)` carries `x` is still the open question on the error-handling page. These rules panic with no value.
+
+## Judgment
+
+```
+Σ; ρ ⊢ e ⇓ r ⊣ Σ′
+```
+
+Σ is the store, a finite map from locations ℓ to values. ρ maps variables in
+scope to locations. r is the outcome:
+
+```
+r ::= val(v) | panic | ret(v) | break(ℓ) | cont(ℓ) | goto(ℓ)
+```
+
+`break(·)` and `cont(·)` are the forms without a label. A location may also
+hold no value yet. Loading such a location is panic. Layer 4 is what will
+reject those programs at compile time. Panic does not continue, and it does
+not run destructors: panic is an abort with no unwinding.
+
+Values:
+
+```
+v ::= n | true | false | unit | byte(b) | text(s) | null
+    | ptr(π) | array(v₁, …, vₙ)
+    | struct(f₁ = v₁, …, fₙ = vₙ)
+    | tag(d)                          enum discriminant
+    | case(d, v₁, …, vₖ)              unit or positional vari
+    | case(d, f₁ = v₁, …, fₙ = vₙ)    vari fields
+    | clo(⟨x₁, …, xₙ⟩, body, ρc)      n = 0 is the unit → B form
+```
+
+n is an integer in the range of its static type, or a float. `byte(b)` is a
+`char`. `text(s)` is a `str`. Places, used by assignment, `&>` and pointer
+patterns:
+
+```
+π ::= ℓ | π[i] | π.f | π@k | π@f
+```
+
+`π[i]` is an array slot, `π.f` a struct field, `π@k` the k-th positional
+payload, `π@f` a vari field.
+
+Evaluation is type-directed where the static type changes the step: the width
+of an arithmetic result, whether an `if` yields its branch or unit, and
+whether a pattern binds through a pointer. A derivation exists only when every
+subevaluation yields `val`. The first subevaluation that does not decides the
+outcome, and later subexpressions are not evaluated. A subevaluation with no
+derivation (a loop that never exits, a recursive call that never returns)
+means the whole evaluation diverges.
+
+Copying a value into a fresh location is the step used for `let`, for
+arguments, and for by-value pattern bindings. Layer 4 decides where that copy
+is a move. These rules do not insert `Drop`.
+
+## Loads, stores, literals
+
+```
+Σ(π) = v
+──────────── (E-Load)
+load Σ π = v
+
+Σ′ = Σ[π ↦ v]
+───────────── (E-Store)
+store Σ π v = Σ′
+```
+
+Storing into `ℓ[i]`, `ℓ.f`, `ℓ@k` or `ℓ@f` replaces that slot of the value at
+ℓ and keeps the others. Loading a missing location, or a slot that is not
+there, is panic.
+
+```
+Σ; ρ ⊢ n ⇓ val(n)          the literal's integer or float, after L2 and L6
+Σ; ρ ⊢ true ⇓ val(true)    Σ; ρ ⊢ false ⇓ val(false)
+Σ; ρ ⊢ 'c' ⇓ val(byte(b))  b the byte after escapes
+Σ; ρ ⊢ "…" ⇓ val(text(s))
+Σ; ρ ⊢ null ⇓ val(null)
+Σ; ρ ⊢ () nothing          there is no unit literal; unit is the value of
+                           an empty block, of `let`, and of assignment
+```
+
+A negative integer literal is that negative number, not a runtime negation (L5).
+
+```
+ρ(x) = ℓ    load Σ ℓ = v
+──────────────────────── (E-Var)
+Σ; ρ ⊢ x ⇓ val(v) ⊣ Σ
+```
+
+An array literal evaluates its elements left to right and yields
+`array(v₁, …, vₙ)`. The empty literal yields `array()`.
+
+## Places
+
+A place evaluation `Σ; ρ ⊢ e ▷ π ⊣ Σ′` names storage. It is defined only for
+the forms the typing rules accept as places.
+
+```
+ρ(x) = ℓ
+───────────── (E-PlaceVar)
+Σ; ρ ⊢ x ▷ ℓ
+
+Σ; ρ ⊢ e ⇓ val(ptr(π))
+────────────────────── (E-PlaceDeref)
+Σ; ρ ⊢ *>e ▷ π
+
+Σ; ρ ⊢ e ▷ π    the value at π has field f
+────────────────────────────────────────── (E-PlaceField)
+Σ; ρ ⊢ e.f ▷ π.f
+
+Σ; ρ ⊢ e ▷ π    Σ; ρ ⊢ i ⇓ val(k)    0 ≤ k < length
+────────────────────────────────────────────────── (E-PlaceIndex)
+Σ; ρ ⊢ e[i] ▷ π[k]
+```
+
+If `*>e` yields `null`, or k is outside the array, the result is panic (EC2).
+The index is evaluated after the array place (EC1).
+
+Reading a place is a load. Reading a field or element of a temporary that is
+not a place (T-Field, T-Index) evaluates the temporary and projects. `&>e`
+evaluates the place and yields `ptr(π)`. `const &>` yields the same pointer
+value. A pointer carries no runtime mutability.
+
+## Operators
+
+Both operands are evaluated left to right, except `&&`, `||` and `??`. The
+result has the static type of the operator. Integer cases that EC2 lists are
+panic. Float cases follow IEEE-754.
+
+`+`, `-`, `*`, `/`, `%` on two numbers of the same type compute that
+operation. `&`, `|` and `^` on an integer are bitwise on the two's-complement
+representation of that width. On `bool`, `true` is 1 and `false` is 0, and
+the result is `bool`. `~` inverts every bit of an integer. `-` on a signed
+integer or a float negates it. `!` negates a `bool`.
+
+`<<` and `>>` shift by the second value. `>>` on an unsigned value inserts
+zeroes. `>>` on a signed value replicates the sign bit (EC2).
+
+`==` is true when the two values are the same number (IEEE for floats), the
+same `bool`, the same byte, the same enum discriminant, or the same pointer.
+Two pointers are the same when both are `null` or both designate the same
+place. `!=` is the negation of that result. `<`, `<=`, `>` and `>=` use the
+numeric order, and for `char` the order of the byte. `&&` evaluates the right
+operand only when the left is `true`. `||` evaluates it only when the left is
+`false`.
+
+## Assignment and update
+
+```
+Σ; ρ ⊢ e₁ ▷ π ⊣ Σ₁    Σ₁; ρ ⊢ e₂ ⇓ val(v) ⊣ Σ₂
+────────────────────────────────────────────── (E-Assign, V9)
+Σ; ρ ⊢ e₁ = e₂ ⇓ val(unit) ⊣ store Σ₂ π v
+```
+
+Compound assignment evaluates the place, then the right operand, loads the
+place, applies the binary operator, and stores the result. `++e` and `--e`
+load, add or subtract one, store, and yield the stored value. `e++` and `e--`
+do the same and yield the loaded value. The place is evaluated once.
+
+## Functions and calls
+
+```
+Σ; ρ ⊢ func(x₁: A₁, …, xₙ: Aₙ): B body ⇓ val(clo(⟨x₁…xₙ⟩, body, ρc))
+```
+
+ρc holds the variables the body uses from outside. A recursive binding (the
+name being defined, another module-level function, or a `let` of a `func`
+that mentions itself) is captured as its location, so a later store of the
+closure is visible to the call. Any other capture copies the value into a
+fresh location (C1, C2). A captured pointer is that pointer value, so writes
+through it are writes to the same place (C3).
+
+```
+Σ; ρ ⊢ e₀ ⇓ val(clo(⟨x, x₂, …, xₙ⟩, body, ρc))    Σ; ρ ⊢ e₁ ⇓ val(v)
+ℓ fresh    Σ₁ = Σ[ℓ ↦ v]    ρ₁ = ρc[x ↦ ℓ]
+──────────────────────────────────────────────────────────────────── (E-App, K1)
+Σ; ρ ⊢ e₀(e₁) ⇓ val(clo(⟨x₂…xₙ⟩, body, ρ₁)) ⊣ Σ₁          when n ≥ 2
+```
+
+When the closure has one parameter left, the application binds it and
+evaluates the body. When it has none, `e₀()` evaluates the body and binds
+nothing. A call `e(e₁, …, eₖ)` is `e(e₁)…(eₖ)`. Arguments are evaluated left
+to right.
+
+The body is a block. `val(v)` and `ret(v)` both become `val(v)` for the
+caller. `panic` stays panic. `break`, `continue` and `goto` do not escape a
+function: the typing rules already reject those programs.
+
+A positional constructor `N::C` is a function of its slots. When every slot
+has a value, the application yields `case(d, v₁, …, vₖ)`, where d is the
+discriminant from the enum rule (K12). A unit case evaluates to `case(d)`
+with no payload. It is not a function. An enum member evaluates to `tag(d)`.
+
+## Aggregates
+
+A vari field literal evaluates each expression left to right and yields
+`case(d, f₁ = v₁, …)`. The fields in the value are the declaration's fields.
+A struct literal does the same for a `struct` value. Then each omitted field
+with a default is evaluated in declaration order, in the empty environment,
+and stored under that field name (EC1).
+
+## Statements
+
+```
+Σ; ρ ⊢ { } ⇓ val(unit)
+
+Σ; ρ ⊢ s₁ ⇓ val(_) ⊣ Σ₁; ρ₁    Σ₁; ρ₁ ⊢ s₂ … sₙ ⇓ r ⊣ Σ′
+─────────────────────────────────────────────────────── (E-Seq, V2)
+Σ; ρ ⊢ s₁ … sₙ ⇓ r ⊣ Σ′
+
+Σ; ρ ⊢ e ⇓ val(v)
+──────────────────────── (E-ExprStmt, V1)
+Σ; ρ ⊢ e; ⇓ val(v)
+
+Σ; ρ ⊢ e ⇓ val(v)    ℓ fresh
+─────────────────────────────────────────────── (E-Let)
+Σ; ρ ⊢ let x = e; ⇓ val(unit) ⊣ Σ[ℓ ↦ v]; ρ[x ↦ ℓ]
+
+Σ; ρ ⊢ e ⇓ val(_)
+──────────────────────────── (E-LetDiscard, V10)
+Σ; ρ ⊢ let _ = e; ⇓ val(unit) ⊣ Σ; ρ
+```
+
+`let const` stores the same way. `let x : A;` with no initializer allocates a
+location with no value. A later assignment stores into it. A `let` of the
+same name hides the old location (K5). The old location is not overwritten.
+
+`type`, `trait`, `enforce` and `label ℓ:` yield unit and do not change the
+store. A label records its position for `goto`.
+
+```
+Σ; ρ ⊢ return e; ⇓ ret(v)     when e ⇓ val(v)
+Σ; ρ ⊢ return;   ⇓ ret(unit)
+Σ; ρ ⊢ break;    ⇓ break(·)     Σ; ρ ⊢ break ℓ; ⇓ break(ℓ)
+Σ; ρ ⊢ continue; ⇓ cont(·)      Σ; ρ ⊢ continue ℓ; ⇓ cont(ℓ)
+Σ; ρ ⊢ goto ℓ;   ⇓ goto(ℓ)
+```
+
+An abrupt outcome from a statement is the outcome of the block. It is not
+turned into unit. When the outcome is `goto(ℓ)` and this block contains that
+label, evaluation resumes at the label. Resuming runs the statement at the
+label and everything after it, including a `let` (EC4). When the label is not
+in this block, `goto(ℓ)` propagates to the enclosing block. The value of a
+block that finishes the statements is the value of its last statement, or
+unit when the block is empty (V2).
+
+## Conditions
+
+A condition yields success with a binding environment, failure, or an abrupt
+outcome. Failure is not panic. Headers of one clause are a list of values
+already evaluated. Each clause starts from the whole list (T-IfFull).
+
+- A `bool` expression succeeds when it is `true` and fails when it is `false`.
+- `e is p` evaluates `e` and matches `p`. It does not consume a header.
+- `⊕ e` and `is p` consume the next header. `⊕ e` succeeds when the header
+  stands in that relation to the value of `e`. The relations are the ones
+  `==` and the ordering operators use.
+- `c₁ and c₂` evaluates `c₂` only when `c₁` succeeds, with the names `c₁`
+  bound. It fails when either side fails.
+- `c₁ or c₂` evaluates `c₂` only when `c₁` fails, against the same headers
+  (K4). The successful side supplies the bindings.
+- `[] f` applies `f` to as many headers as `f` takes, from the front. It
+  consumes none. `[e₁, …, eₙ] f` applies `f` to those values, evaluated left
+  to right. If a comparison follows, it compares the call's result and the
+  right operand. If it does not, the call's result must be `true`.
+
+## `if` and `loop`
+
+Headers are evaluated left to right once per test. An `if` tests once. A
+`loop` tests once per iteration, so `loop it.next() is Some(x)` calls `next`
+again after every body (the while-let form).
+
+`when` clauses are selected in source order (EC3). `else` is not one of them.
+
+1. An ordinary clause is tested only while no ordinary clause has succeeded.
+   The first success is selected. Later ordinary clauses are skipped.
+2. A `when all` clause is tested even after an ordinary success. A success is
+   selected.
+3. If a condition's evaluation is abrupt, that outcome propagates. No later
+   clause and no `else` runs.
+
+Selected `when` bodies run in source order. The first abrupt outcome among
+them propagates, and later selected bodies do not run. `else` runs only when
+no `when` body was selected.
+
+An `if` whose static type is a branch type (V5: an `else` or exhaustive
+clauses, and no `all`) has exactly one of those bodies. Its value is that
+body's value. An `if` whose static type is unit (V6, or K16 because a clause
+uses `all`) evaluates the selected bodies for their effects and yields unit.
+A `val` from a body is discarded. A `ret`, `break`, `continue`, `goto` or
+panic is not discarded.
+
+A `loop` uses the same selection and always yields unit (V8). If a `when`
+body ran and the outcome was `val`, the next iteration starts. `else` does
+not start another iteration: when no `when` body ran, `else` runs once if it
+is present, its value is discarded, and the loop yields unit. `break` of
+this loop yields unit and does not run `else`. `continue` of this loop starts
+the next iteration. A `break` or `continue` of an outer loop propagates. The
+`else` body is outside the loop: a `break` there belongs to an outer loop,
+which the typing rules already require.
+
+`label ℓ:` immediately before a loop makes `break ℓ` and `continue ℓ` name
+that loop (K11). Without a label, they name the innermost loop.
+
+The short form is sugar. `if e => s else => s2 endif` is the full form with
+one ordinary clause `when e` and that `else`. `if e is p => s endif` is the
+full form with `when e is p`. The same readings apply to `loop`.
+
+## Patterns
+
+A pattern matches or it does not. It has no side effects. Bindings of a
+failed pattern are discarded.
+
+- `_` matches and binds nothing.
+- A binding matches and binds the subject.
+- A literal matches when the subject equals that literal's value. A string
+  literal matches a `str` with the same bytes. `null` matches only `null`.
+- A unit or positional case matches when the discriminant equals that case,
+  and then each subpattern matches the payload, left to right.
+- A field case matches when the discriminant equals that case. Every field is
+  matched. `f` binds the field. `f: p` matches `p` against the field.
+- An enum pattern `N::C` matches `tag(d)` when d is that member's discriminant.
+
+By-value matching stores each binding in a fresh location. Matching through a
+pointer (P-Ptr, K9) dereferences first. `null` is panic (EC2). Each binding
+is then a pointer at the matched subplace of that subject, with one extra
+pointer level for each time P-Ptr applied. A write through that pointer
+writes the subject. Nothing is copied out of it.
+
+Names bound by the pattern are in scope only in the clause body that matched,
+and in the right operand of `and` (the condition rules).
+
+## `?`, `??` and `!!`
+
+```
+e ⇓ val(case(Some, v))          e ⇓ val(case(None))
+───────────────────────         ──────────────────────────────── (E-TryOpt)
+e? ⇓ val(v)                     e? ⇓ ret(case(None))
+
+e ⇓ val(case(Ok, v))            e ⇓ val(case(Err, x))
+─────────────────────           ────────────────────────────────── (E-TryRes)
+e? ⇓ val(v)                     e? ⇓ ret(case(Err, x))
+```
+
+`ret` from `?` is the same outcome as `return`. It leaves the enclosing
+function. `x` is the error value that was inside `Err`.
+
+`??` evaluates the right operand only for `None` and `Err`. The result is the
+inner value of `Some` or `Ok`, or else the value of the right operand. The
+`Err` payload is discarded. Layer 4 is what will drop it.
+
+`!!` yields the inner value of `Some` or `Ok`. On `None` or `Err` it is
+panic, and the payload is not part of the panic.
+
+## Modules
+
+A module runs its statements in order. Every module-level `let x = func…` is
+allocated, with no value yet, before the first statement (K7). The `let`
+stores the closure when it is reached. A call that loads the location before
+that store is panic. `type`, `trait` and `enforce` have no runtime step.
+Aliases are expanded before evaluation. Type arguments are erased.
+
+## After monomorphization
+
+These rules run on the monomorphic program. A generic function is one
+specialized copy per concrete type (R3). A trait method call is an ordinary
+call to the one `enforce` body that R5 allows. The prelude arithmetic,
+bitwise, comparison and shift operations on the built-in numeric types, on
+`bool`, on `char`, on enums and on pointers are the operator rules above, not
+user bodies. `Copy`'s `clone` is the same copy these rules already perform
+when a value is stored. `Drop.drop` is not called.
+
+## What a safety argument will use
+
+[Error handling](./error-handling.mdx) states the intended theorem: if `⊢ e : τ`,
+then e is a value, or e steps, or e is panic. In this judgment that sentence
+is: a finite derivation ends in `val` or `panic`, and an evaluation with no
+finite derivation diverges. `ret`, `break`, `continue` and `goto` occur only
+inside a function or a loop that the typing rules allow, and the rules above
+catch them there, so they are not outcomes of a whole program.
+
+The small-step form with one frame per call is the same relation, split into
+single steps. `ret` is the step that pops a frame. Panic is a terminal state,
+not a stuck one.
+
+## Not in these rules
+
+| Gap | Where it goes |
+|-----|----------------|
+| Which places are live, when a copy is a move, when `Drop.drop` runs | Layer 4. Panic still does not unwind. |
+| The proof that a well-typed program does not get stuck | A safety argument |
+| `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
+| The payload of a panic, if `!!` on `Err(x)` ever carries `x` | The open question on the error-handling page |

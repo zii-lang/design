@@ -15,6 +15,7 @@ projects implement what is written here.
 | [Grammar](./grammar.mdx) | The normative syntax, in EBNF. |
 | [Statics](./statics.mdx) | Type-system decisions and their explanations: primitive types, mutability, borrowing, ownership, closures, traits. |
 | [Typing rules](./typing-rules.mdx) | The formal typing rules for layers 1–3. |
+| [Dynamics](./dynamics.mdx) | How a well-typed program runs: values, calls, control flow, `?` and panic. |
 | [Error handling](./error-handling.mdx) | `option`, `result`, patterns and the `?`, `??` and `!!` operators. |
 | [Insights](./insights.mdx) | Explanatory notes collected during the design sessions. |
 
@@ -23,9 +24,10 @@ projects implement what is written here.
 | Layer | Contents | Status |
 |-------|----------|--------|
 | 1 | Core typing: literals, variables, functions, control flow, patterns | Rules written |
-| 2 | Generics, `option`, `result`, error operators | Rules written |
+| 2 | Generics, `option`, `result`, error operators | Rules written. Evaluation written 2026-12-12 |
 | 3 | Traits through widening conversions | Rules written 2026-12-08, R1–R12. K18 and K19 confirmed |
 | 4 | Ownership checking: moves, borrows, drops | Rules decided, algorithm pending |
 
-The dynamics (evaluation rules) and the safety argument connecting them to the
-statics are not written yet.
+Evaluation of layers 1–2 is in [Dynamics](./dynamics.mdx). EC1–EC4 were
+confirmed on 2026-12-12. The safety argument connecting the dynamics to the
+statics is not written yet.

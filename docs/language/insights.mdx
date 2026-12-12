@@ -1,6 +1,6 @@
 ---
 title: Design insights
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 These are the explanatory notes ("insights") from the design sessions, grouped
@@ -419,6 +419,25 @@ Reading list, roughly in order:
 - **`Drop` has one method, and source cannot call it.** The signature is
   `drop: func(self: *T)`. The compiler calls it at the end of an owner, then
   drops the remaining fields. `t.drop()` would not consume the owner.
+
+## Dynamics
+
+*2026-12-12*
+
+- **Big-step evaluation covers `?` without a frame stack.** `e?` on `None` or
+  `Err` is the same outcome as `return`. The function rule turns that outcome
+  into the call's result. A small-step machine with one frame per call is the
+  same relation split into steps, which is what the safety sentence on the
+  error-handling page asks for.
+- **Panic stays an abort.** Integer overflow, division by zero, a bad shift,
+  an index outside the array and a null dereference are written as panic
+  (EC2, decided 2026-12-12) so a well-typed program is never stuck. Floats stay
+  IEEE-754. Panic does not run `Drop`, because the language already has no
+  unwinding.
+- **`when all` is not an else-if.** Ordinary clauses stay first-match. An
+  `all` clause still runs when its condition is true. The `if` yields unit
+  because more than one body may have run (K16). A loop's `else` runs only
+  when the iteration matched nothing, so `break` skips it (EC3, decided 2026-12-12).
 
 ## Mechanizing the rules
 

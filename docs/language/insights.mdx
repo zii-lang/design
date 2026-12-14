@@ -439,6 +439,21 @@ Reading list, roughly in order:
   because more than one body may have run (K16). A loop's `else` runs only
   when the iteration matched nothing, so `break` skips it (EC3, decided 2026-12-12).
 
+## Panic
+
+*2026-12-14*
+
+- **A panic ends the process (EC5).** `!!`, overflow, division by zero, a bad
+  shift, an out-of-bounds index, and a null dereference abort the process.
+  `Drop` does not run. The operating system reclaims the address space,
+  including every heap buffer. A leak is memory a living process still holds,
+  and this path does not leave a living process. `?` remains the path that
+  returns `Err(x)` to a caller.
+- **`Err(x)!!` prints `x` (EC6, decided 2026-12-14).** The abort message is
+  the `String` from `Show.show` of `x`. `E` must enforce `Show`. `None!!`
+  has no payload. The process still ends, so `Drop` does not run on `x`.
+  Prelude `Show` enforces for built-in types are not written yet.
+
 ## Safety
 
 *2026-12-12*

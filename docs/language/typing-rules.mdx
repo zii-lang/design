@@ -626,7 +626,10 @@ Notes:
 ```
 
 The error type ε must be identical on both sides of T-TryRes; there is no
-conversion between error types.
+conversion between error types. `e!!` on `result<τ, ε>` requires `ε : Show`
+(EC6). `Show.show` takes `const *ε` and returns the `String` used as the
+abort message. `e!!` on `option` has no such bound. The program is in
+[Error handling](./error-handling.mdx).
 
 ## Struct literals
 
@@ -1002,6 +1005,7 @@ them:
 |-----|-----------|
 | Initialization before use, moves, borrows, drops | [Ownership](./ownership.mdx). An owned heap collection starts empty (OC5, S3). A number starts at zero of its type (OC6, L8). `char` starts as `''` and `bool` as `false` (OC7). An array stores one empty element per slot when the element type has an empty value, and otherwise the initializer is required (OC9, S5). A pointer and a `str` have no default (OC10). An enum, a vari, or a struct that contains either has no default (OC8). Any other `let` with no initializer is `uninit` until assigned |
 | Prelude `Eq` and `Ord` for `str` and `String`. Resolution already covers an `enforce` once one exists | A later prelude `enforce` |
+| Prelude `Show` for built-in types used as an error payload | A later prelude `enforce`. `Err(x)!!` requires `E: Show` (EC6) |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |
 

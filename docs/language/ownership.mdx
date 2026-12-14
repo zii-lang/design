@@ -7,7 +7,7 @@ This page is the compile-time check for the rules M, B, F, D, O and C in
 [Statics](./statics.mdx). It runs on the monomorphic program, after the
 typing rules. A generic body treats a type variable as moved unless the
 bound includes `Copy` (R6, R10). The check does not change evaluation.
-Panic still does not drop anything.
+A panic ends the process and does not run `Drop` (EC5).
 
 ## Choices made while writing this check
 

@@ -92,7 +92,7 @@ that panic is what keeps the configuration from being stuck (EC2):
 | Integer `+`, `-`, `*`, `/`, `%`, `<<`, `++`, `--` cannot represent the result. `/` or `%` by zero. A shift count outside the bit width | panic |
 | Index outside the array, `*>` of `null`, a pointer pattern on `null` | panic |
 | Load of an empty location, including a module-level function called before its `let` | panic. A `let` of a heap collection, a number, a `char`, a `bool`, or an array of empty values is not an empty location (S3, L8, S4, L9, S5). The ownership checker rejects a read of a location that is still empty, including an enum, a vari, a struct that contains either, a pointer, or a `str` (OC8, OC10) |
-| `!!` on `None` or `Err` | panic |
+| `!!` on `None` or `Err` | panic. `Err(x)!!` prints `x` through `Show` (EC6) |
 | A float operation | always yields a float. No panic |
 
 Calls are the other case that needs a line of its own. A value of function
@@ -170,7 +170,7 @@ the rest a warning, and the block stays `never`.
 
 | Not claimed | Why |
 |-------------|-----|
-| Memory safety | Layer 4. These rules copy values and do not run `Drop`. Panic does not unwind. |
+| Memory safety | Layer 4. These rules copy values and do not run `Drop`. A panic ends the process (EC5). |
 | Termination | A `loop` or a recursive call may diverge. That is not a stuck state. |
 | Determinism of every float | EC1 picks the next subexpression. Two IEEE results are not compared here. |
 | A proof assistant script | The cases above are the argument. A Lean model of a small core can be checked against them later. |

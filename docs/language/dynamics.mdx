@@ -13,7 +13,8 @@ ownership checker, and `Drop` are not evaluated here.
 
 ## Choices made while writing these rules
 
-These four were confirmed on 2026-12-12. Everything else on this page is the
+EC1–EC4 were confirmed on 2026-12-12. EC5 was decided on 2026-12-14.
+Everything else on this page is the
 evaluation of a rule that was already decided. `&&`, `||` and `??` already
 skip their right operand. `?` and `!!` already have their outcomes in
 [Error handling](./error-handling.mdx).
@@ -24,8 +25,10 @@ skip their right operand. `?` and `!!` already have their outcomes in
 | EC2 | **Runtime failures are panic.** Panic if an integer `+`, `-`, `*`, `/`, `%`, `<<` or `++`/`--` cannot represent its result, if `/` or `%` has a zero divisor, if a shift count is negative or not less than the bit width, if an index is outside the array, or if a pointer used by `*>` or by a pointer pattern is `null`. `/` truncates toward zero, and `a == (a / b) * b + (a % b)` when `b` is not zero (`%` takes the sign of `a`). `>>` on a signed value replicates the sign bit. Floats are IEEE-754, including equality (`NaN` equals nothing, `−0` equals `+0`), and a float operation does not panic. | decided 2026-12-12 |
 | EC3 | **Clauses.** Ordinary `when` clauses are first-match: the first true one runs, and later ordinary clauses are not tested. A `when all` clause runs whenever its own condition is true, in source order, whether or not an ordinary clause runs. `else` runs only when no clause ran. A `loop` repeats while a clause ran. `break` leaves the loop and does not run its `else`. `continue` starts the next iteration. | decided 2026-12-12 |
 | EC4 | **`goto`.** It transfers to that label in the same function. Statements it skips do not run. A `let` it lands on runs again and rebinds the name. Leaving a loop this way does not run the loop's `else`. | decided 2026-12-12 |
+| EC5 | **Panic ends the process.** The outcome `panic` aborts the process. `Drop` does not run. The operating system reclaims the address space, including heap buffers. There is no handler and no unwind. | decided 2026-12-14 |
+| EC6 | **`Err(x)!!` prints `x`.** The abort message is the `String` from `Show.show` of `x`. `E` must enforce `Show`. `None!!` has no payload. | decided 2026-12-14 |
 
-Whether `!!` on `Err(x)` carries `x` is still the open question on the error-handling page. These rules panic with no value.
+`Err(x)!!` prints `x` through `Show` (EC6). Any other panic carries no value.
 
 ## Judgment
 
@@ -46,8 +49,8 @@ collection, and a `let` of a number stores zero of that type, so those
 locations hold a value (S3, L8). A `let` of a `char` stores `''`, and a
 `let` of a `bool` stores `false` (S4, L9). A `let` of `T[n]` stores `n`
 empty values of `T` when `T` has one (S5). Loading a location that still has no value
-is panic. The ownership checker rejects that read. Panic does not continue,
-and it does not run destructors: panic is an abort with no unwinding.
+is panic. The ownership checker rejects that read. Panic ends the process
+(EC5). `Drop` does not run. There is no handler and no unwind.
 
 Values:
 
@@ -412,8 +415,11 @@ function. `x` is the error value that was inside `Err`.
 inner value of `Some` or `Ok`, or else the value of the right operand. The
 `Err` payload is discarded. Layer 4 is what will drop it.
 
-`!!` yields the inner value of `Some` or `Ok`. On `None` or `Err` it is
-panic, and the payload is not part of the panic.
+`!!` yields the inner value of `Some` or `Ok`. `None!!` is panic with no
+payload. `Err(x)!!` calls `Show.show` on `x` and aborts with that `String`
+as the message (EC6). The process then ends, so `Drop` does not run on `x`
+or on that `String` (EC5). A program that returns with `?` and aborts with
+`!!` is in [Error handling](./error-handling.mdx).
 
 ## Modules
 
@@ -455,6 +461,6 @@ not a stuck one.
 
 | Gap | Where it goes |
 |-----|----------------|
-| Which places are live, when a copy is a move, when `Drop.drop` runs | [Ownership](./ownership.mdx). Panic still does not unwind. |
+| Which places are live, when a copy is a move, when `Drop.drop` runs | [Ownership](./ownership.mdx). Panic ends the process and does not run `Drop` (EC5). |
 | `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
-| The payload of a panic, if `!!` on `Err(x)` ever carries `x` | The open question on the error-handling page |
+| Prelude `Show` for built-in types used as `E` | A later prelude `enforce`. `Err(x)!!` already requires `E: Show` (EC6) |

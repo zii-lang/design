@@ -15,7 +15,7 @@ The typing sketches below are informal. The evaluation rules are normative in
 | Destructuring | `is` patterns inside `if`/`loop` conditions. There is no separate `match`. |
 | Operators | `e?` propagates, `e ?? d` falls back to a default, and `e!!` unwraps or panics. |
 | `null` | Kept, but only pointer types `*T` may be `null`. Every other type expresses absence with `option`. |
-| Panic | `!!` needs an unrecoverable error, so panic exists: a defined abort with no unwinding. |
+| Panic | `!!` needs an unrecoverable error, so panic exists: a defined abort with no unwinding. A panic ends the process (EC5, decided 2026-12-14). `Drop` does not run. The operating system reclaims the address space. |
 
 ## Prelude
 
@@ -79,7 +79,7 @@ Below, Γ is the typing context, and "fn returns R" means the nearest enclosing
 | `e?` | e : option⟨T⟩ and fn returns option⟨U⟩ ⊢ e? : T | `Some(v)?` → `v`; `None?` → `return None` |
 | | e : result⟨T,E⟩ and fn returns result⟨U,E⟩ ⊢ e? : T | `Ok(v)?` → `v`; `Err(x)?` → `return Err(x)` |
 | `e ?? d` | e : option⟨T⟩ or result⟨T,E⟩, and d : T ⊢ e ?? d : T | `Some(v) ?? d` → `v`; `None ?? d` → `d` (d is evaluated only here) |
-| `e!!` | e : option⟨T⟩ or result⟨T,E⟩ ⊢ e!! : T | `Some(v)!!` → `v`; `None!!` → panic; `Err(x)!!` → panic |
+| `e!!` | e : option⟨T⟩ ⊢ e!! : T. e : result⟨T,E⟩ requires `E: Show` ⊢ e!! : T | `Some(v)!!` → `v`; `None!!` → panic; `Err(x)!!` → panic whose message is `Show.show` of `x` (EC6) |
 
 Restrictions for the first version:
 - `?` does not convert error types. The `E` of the operand must be exactly the
@@ -90,9 +90,52 @@ Restrictions for the first version:
 - Using `?` outside a function, or in a function that returns neither type, is
   a static error.
 
+## Returning an error, and aborting
+
+`?` returns the `Err`. `!!` ends the process. `boom` enforces `Show`, which
+`!!` requires (EC6).
+
+```z
+trait Show<T> {
+    show: func(self: const *T) : String;
+};
+
+type boom = struct {
+    code: i32,
+};
+
+enforce Show for boom {
+    show: func(self: const *boom) : String {
+        return String::from("negative");
+    };
+};
+
+let checked = func(n: i32) : result<i32, boom> {
+    if n < 0 =>
+        return Err(boom { code: n });
+    endif;
+    return Ok(n);
+};
+
+// ? gives the Err back. The process keeps running.
+let double = func(n: i32) : result<i32, boom> {
+    let v = checked(n)?;
+    return Ok(v + v);
+};
+
+// !! has no Err to return. E must enforce Show.
+let must = func(n: i32) : i32 {
+    return checked(n)!!;
+};
+```
+
+`double(3)` is `Ok(6)`. `double(-1)` is `Err` with `code` `-1`. Neither call
+panics. `must(3)` is `3`. `must(-1)` ends the process, and the abort message
+is `"negative"`. `Drop` does not run.
+
 ## Panic and safety
 
-Panic is a terminal state, `panic(msg)`. It is not a stuck state. The safety
+Panic is a terminal state, `panic(msg)`. It ends the process (EC5). `Drop` does not run. It is not a stuck state. The safety
 argument is in [Safety](./safety.mdx). The intended theorem reads:
 
 > If ⊢ e : τ, then e is a value, or e steps, or e is `panic`.
@@ -103,10 +146,11 @@ an out-of-bounds index and a null dereference are panic in
 big-step judgment. The small-step form with one frame per call is the same
 relation split into single steps.
 
-## Open questions
+## Resolved
 
-1. **Do panics include an error value?** `!!` on `Err(x)` could carry `x` into
-   the panic message, which would need a "printable" bound on `E`.
+Resolved 2026-12-14: `Err(x)!!` prints `x`. The abort message is the `String`
+from `Show.show` of `x`, and `E` must enforce `Show` (EC6). `None!!` has no
+payload. Prelude `Show` enforces for built-in types are not written yet.
 
 Resolved 2026-11-29: the value of `if`/`loop` expressions (see [Statics](./statics.mdx),
 "Values of statements") and which types may hold `null` (pointer types only).

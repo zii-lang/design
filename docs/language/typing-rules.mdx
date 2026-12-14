@@ -101,8 +101,8 @@ There are only two implicit conversions:
 Γ ⊢ e : const *τ                 Γ ⊢ e : τ
 ```
 
-T-Const applies only at the outermost pointer (M4, M6): `* *τ` does not
-become `* const *τ`. T-Never is what lets an early `return` sit next to
+T-Const applies only at the outermost pointer (M4, M6, decided 2026-12-14):
+`* *τ` does not become `* const *τ`. T-Never is what lets an early `return` sit next to
 branches that produce a value (V5).
 
 ## Well-formed types

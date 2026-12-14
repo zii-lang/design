@@ -137,11 +137,12 @@ explains the reasoning behind them.
   exclusivity, applied lazily.** Rust forbids a second pointer while a `&mut`
   exists. ZLang allows it, but every other pointer dies at the first
   modification, so the same programs are unsafe in both languages.
-- **Converting to `const` is only safe at the outermost level (M6).** Turning
-  `* *T` into `* const *T` would let you store a `const` pointer into a
-  mutable slot and then modify the const data through the original. This
-  is the C/C++ `char**` → `const char**` hole. In type theory it is
-  *variance*: `*T` must be invariant in T as long as you can write through it.
+- **Converting to `const` is only safe at the outermost level (M6, decided
+  2026-12-14).** Turning `* *T` into `* const *T` would let you store a
+  `const` pointer into a mutable slot and then modify the const data through
+  the original. This is the C/C++ `char**` → `const char**` hole. In type
+  theory it is *variance*: `*T` must be invariant in T as long as you can
+  write through it.
 
 ## Lifetimes without annotations
 

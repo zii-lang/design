@@ -123,7 +123,7 @@ type (`*String`, `*str`).
 | M3 | `&>e` gives `*T` if `e` is mutable, and `const *T` if `e` is `let const`. It is impossible to get a mutable pointer to a const variable. `const &>e` always gives `const *T`. |
 | M4 | `*T` converts implicitly to `const *T`. `const *T` never converts to `*T`. |
 | M5 | A function parameter's type is the promise: `p : const *T` means the function does not modify `*>p`. The type checker enforces this inside the function body. Writing `const` at the call site is optional, by M4. |
-| M6 | M4 applies only at the outermost pointer. Pointers nested inside must match exactly: `* *T` does **not** convert to `* const *T` (proposed; see the example below). |
+| M6 | M4 applies only at the outermost pointer. Pointers nested inside must match exactly: `* *T` does **not** convert to `* const *T` (decided 2026-12-14). |
 
 ```z
 let len_of = func(p: const *String) : usize { ... };  // promises not to modify

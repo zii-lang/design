@@ -976,7 +976,7 @@ them:
 2. **Literal variables.** An integer literal gets an integer variable that
    can only be solved to some ι and defaults to `u32` (L1). A negative
    literal's variable only accepts signed types and defaults to `i32` (L5).
-   A float literal's variable defaults to `f64` (L3). `[]` and `null` get
+   A float literal's variable defaults to `f64` (L3, decided 2026-12-14). `[]` and `null` get
    ordinary variables for the element or pointee type.
 3. **Scope of solving.** Constraints are solved per module-level function
    group (K7) and per module-level statement. Defaults are applied last.

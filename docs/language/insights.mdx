@@ -105,6 +105,9 @@ explains the reasoning behind them.
 - **The range check must see the whole negative number.** `i8` ranges from -128
   to 127. If `-128` were checked as `-(128 : i8)`, the inner `128` would
   already be out of range. Rust handles negated literals the same way.
+- **An unsuffixed float literal is `f64` (L3, decided 2026-12-14).** An
+  expected type still selects `f32` or `f64`. With no expected type, the
+  literal is `f64`.
 
 ## Views and borrowing
 

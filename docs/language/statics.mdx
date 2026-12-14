@@ -58,7 +58,7 @@ and `!`) is a separate grammar decision.
 |------|-----------|
 | L1 | An integer literal (decimal, hex, octal or binary) takes its integer type from the expected type. If there is none, it defaults to **`u32`** (decided). |
 | L2 | An integer literal must fit its type: `let x : u8 = 300;` is a static error. |
-| L3 | A float literal is `f32` or `f64` from the expected type, and defaults to `f64`. (This default is an assumption that follows common practice; reply if you want another one.) |
+| L3 | A float literal is `f32` or `f64` from the expected type, and defaults to `f64`. Decided 2026-12-14. |
 | L4 | `true` and `false` have type `bool`. Conditions in `if`/`loop` must have type `bool`; there is no implicit conversion from numbers or pointers. |
 | L5 | A negated integer literal, `-` applied directly to a NUMERIC, is typed as a single negative number. Its type comes from the expected type. If there is none, it defaults to **`i32`** (decided 2026-12-05). `let d = -1;` gives `d : i32`. |
 | L6 | The range check (L2) is applied to the final negative value, not to the number after the `-`. So `let m : i8 = -128;` is **valid**: `-128` is the minimum of `i8` (range -128 to 127), even though `128` by itself would not fit. `let n : i8 = -129;` is an error. With no expected type, the value must fit `i32` (L5). `let x = -3000000000;` is an error and is not widened to `i64`; write `let x : i64 = -3000000000;`. |

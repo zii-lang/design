@@ -17,6 +17,7 @@ projects implement what is written here.
 | [Typing rules](./typing-rules.mdx) | The formal typing rules for layers 1–3. |
 | [Dynamics](./dynamics.mdx) | How a well-typed program runs: values, calls, control flow, `?` and panic. |
 | [Safety](./safety.mdx) | Progress and preservation for layers 1–2. |
+| [Ownership](./ownership.mdx) | The compile-time check for moves, borrows and drops. |
 | [Error handling](./error-handling.mdx) | `option`, `result`, patterns and the `?`, `??` and `!!` operators. |
 | [Insights](./insights.mdx) | Explanatory notes collected during the design sessions. |
 
@@ -27,7 +28,18 @@ projects implement what is written here.
 | 1 | Core typing: literals, variables, functions, control flow, patterns | Rules written |
 | 2 | Generics, `option`, `result`, error operators | Rules written. Evaluation written 2026-12-12 |
 | 3 | Traits through widening conversions | Rules written 2026-12-08, R1–R12. K18 and K19 confirmed |
-| 4 | Ownership checking: moves, borrows, drops | Rules decided, algorithm pending |
+| 4 | Ownership checking: moves, borrows, drops | Algorithm written 2026-12-13. OC1, OC2, OC4, OC5–OC10 decided. OC3 rejected |
+
+A `let` of an owned heap collection starts empty (S3, OC5). A `let` of a
+number starts at zero of that type (L8, OC6). `let c : char;` starts as `''`, one byte that holds no character.
+`let b : bool;` starts as `false` (OC7). `let a : T[n];` starts as `n` empty
+values of `T` when `T` has one, and otherwise the initializer is required on
+that declaration (OC9). An enum, a vari, a struct that contains either, a
+pointer, and a `str` have no default, and a use before a value is specified
+is an error (OC8, OC10). A pointer does not start as `null`. Any other `let`
+with no initializer has no value until assigned.
+A struct literal fills an omitted field only from a default written on that
+field.
 
 Evaluation of layers 1–2 is in [Dynamics](./dynamics.mdx). EC1–EC4 were
 confirmed on 2026-12-12. The safety argument is in [Safety](./safety.mdx).

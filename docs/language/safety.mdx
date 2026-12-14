@@ -17,7 +17,10 @@ Type arguments are already erased.
 A location in the store is either empty or holds a value. The store Σ is
 **typed by Γ** when every variable in Γ names a location, and every value
 that is present has the type Γ gives that variable. An empty location is
-allowed. Loading it panics.
+allowed. A `let` of an owned heap collection, a number, a `char`, or a
+`bool`, or an array whose element has an empty value, does not create one
+(S3, L8, S4, L9, S5). `''` occupies one byte and holds no character. Loading an empty location
+panics.
 
 **Soundness.** Suppose `Γ; R; L ⊢ e : τ` and Σ is typed by Γ. Then evaluating
 `e` either diverges or ends in one of these:
@@ -48,7 +51,7 @@ call rules rely on.
 | `bool` | `true` or `false` |
 | an integer type | an integer inside that type's range |
 | `f32` or `f64` | an IEEE-754 value, including infinities and `NaN` |
-| `char` | one byte |
+| `char` | one byte. `''` is that byte holding no character |
 | `unit` | `unit` |
 | `never` | no value has this type |
 | `*τ` or `const *τ` | `null`, or `ptr(π)` whose slot has type `τ` |
@@ -88,7 +91,7 @@ that panic is what keeps the configuration from being stuck (EC2):
 |-----------|---------------------|
 | Integer `+`, `-`, `*`, `/`, `%`, `<<`, `++`, `--` cannot represent the result. `/` or `%` by zero. A shift count outside the bit width | panic |
 | Index outside the array, `*>` of `null`, a pointer pattern on `null` | panic |
-| Load of an empty location, including a module-level function called before its `let` | panic. Layer 4 is what will reject this at compile time |
+| Load of an empty location, including a module-level function called before its `let` | panic. A `let` of a heap collection, a number, a `char`, a `bool`, or an array of empty values is not an empty location (S3, L8, S4, L9, S5). The ownership checker rejects a read of a location that is still empty, including an enum, a vari, a struct that contains either, a pointer, or a `str` (OC8, OC10) |
 | `!!` on `None` or `Err` | panic |
 | A float operation | always yields a float. No panic |
 

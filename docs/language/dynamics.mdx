@@ -41,9 +41,13 @@ r ::= val(v) | panic | ret(v) | break(ℓ) | cont(ℓ) | goto(ℓ)
 ```
 
 `break(·)` and `cont(·)` are the forms without a label. A location may also
-hold no value yet. Loading such a location is panic. Layer 4 is what will
-reject those programs at compile time. Panic does not continue, and it does
-not run destructors: panic is an abort with no unwinding.
+hold no value yet. A `let` of an owned heap collection stores the empty
+collection, and a `let` of a number stores zero of that type, so those
+locations hold a value (S3, L8). A `let` of a `char` stores `''`, and a
+`let` of a `bool` stores `false` (S4, L9). A `let` of `T[n]` stores `n`
+empty values of `T` when `T` has one (S5). Loading a location that still has no value
+is panic. The ownership checker rejects that read. Panic does not continue,
+and it does not run destructors: panic is an abort with no unwinding.
 
 Values:
 
@@ -224,7 +228,9 @@ A vari field literal evaluates each expression left to right and yields
 `case(d, f₁ = v₁, …)`. The fields in the value are the declaration's fields.
 A struct literal does the same for a `struct` value. Then each omitted field
 with a default is evaluated in declaration order, in the empty environment,
-and stored under that field name (EC1).
+and stored under that field name (EC1). That default is the expression
+written on the field. S3, L8, S4, and L9 do not fill an omitted field. An
+enum or vari field has no implicit default (OC8).
 
 ## Statements
 
@@ -246,11 +252,41 @@ and stored under that field name (EC1).
 Σ; ρ ⊢ e ⇓ val(_)
 ──────────────────────────── (E-LetDiscard, V10)
 Σ; ρ ⊢ let _ = e; ⇓ val(unit) ⊣ Σ; ρ
+
+ℓ fresh    H is an owned heap collection
+─────────────────────────────────────────────── (E-LetEmpty, S3, OC5)
+Σ; ρ ⊢ let x : H; ⇓ val(unit) ⊣ Σ[ℓ ↦ empty(H)]; ρ[x ↦ ℓ]
+
+ℓ fresh    N is a numeric type
+─────────────────────────────────────────────── (E-LetZero, L8, OC6)
+Σ; ρ ⊢ let x : N; ⇓ val(unit) ⊣ Σ[ℓ ↦ zero(N)]; ρ[x ↦ ℓ]
+
+ℓ fresh
+─────────────────────────────────────────────── (E-LetChar, S4, OC7)
+Σ; ρ ⊢ let x : char; ⇓ val(unit) ⊣ Σ[ℓ ↦ byte(0)]; ρ[x ↦ ℓ]
+
+ℓ fresh
+─────────────────────────────────────────────── (E-LetBool, L9, OC7)
+Σ; ρ ⊢ let x : bool; ⇓ val(unit) ⊣ Σ[ℓ ↦ false]; ρ[x ↦ ℓ]
+
+ℓ fresh    T has an empty value e    the length is n
+─────────────────────────────────────────────── (E-LetArray, S5, OC9)
+Σ; ρ ⊢ let x : T[n]; ⇓ val(unit) ⊣ Σ[ℓ ↦ array(e, …, e)]; ρ[x ↦ ℓ]
 ```
 
-`let const` stores the same way. `let x : A;` with no initializer allocates a
-location with no value. A later assignment stores into it. A `let` of the
-same name hides the old location (K5). The old location is not overwritten.
+`let const` stores the same way and still requires an initializer (M1).
+`empty(String)` is `""`, a string of length 0. `empty` of a list of `T` is
+an empty list of `T` (E-LetEmpty). `zero` of an integer type is `0`, and
+`zero` of a float type is `0.0` (E-LetZero). `''` is `byte(0)`, and that byte holds no character (E-LetChar).
+`false` is the bool value (E-LetBool). `array(e, …, e)` has one `e` per
+element (E-LetArray). A `let` of `T[n]` whose `T` has no empty value is
+rejected, so it has no evaluation (S5). Any other `let x : A;` with no
+initializer allocates a location with no value. That includes an enum, a
+vari, a struct that contains either, a pointer, a `str`, and any other
+struct. A use of one of those, before a value is specified, is rejected
+(OC8, OC10). A later assignment stores into it. A
+`let` of the same name hides the old location (K5). The old location is not
+overwritten.
 
 `type`, `trait`, `enforce` and `label ℓ:` yield unit and do not change the
 store. A label records its position for `goto`.
@@ -384,7 +420,10 @@ panic, and the payload is not part of the panic.
 A module runs its statements in order. Every module-level `let x = func…` is
 allocated, with no value yet, before the first statement (K7). The `let`
 stores the closure when it is reached. A call that loads the location before
-that store is panic. `type`, `trait` and `enforce` have no runtime step.
+that store is panic. A module-level `let` of a heap collection, a number, a
+`char`, a `bool`, or an array whose element has an empty value, with no
+initializer, stores its starting value when that statement is reached
+(S3, L8, S4, L9, S5), the same as a local. `type`, `trait` and `enforce` have no runtime step.
 Aliases are expanded before evaluation. Type arguments are erased.
 
 ## After monomorphization
@@ -416,6 +455,6 @@ not a stuck one.
 
 | Gap | Where it goes |
 |-----|----------------|
-| Which places are live, when a copy is a move, when `Drop.drop` runs | Layer 4. Panic still does not unwind. |
+| Which places are live, when a copy is a move, when `Drop.drop` runs | [Ownership](./ownership.mdx). Panic still does not unwind. |
 | `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
 | The payload of a panic, if `!!` on `Err(x)` ever carries `x` | The open question on the error-handling page |

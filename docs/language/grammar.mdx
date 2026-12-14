@@ -71,11 +71,12 @@ float           ::= ( decimal "." ( digit )* | "." digit ( digit )* )
 exponent        ::= ( "e" | "E" ) [ "+" | "-" ] digit ( digit )*
 
 STRING          ::= '"' ( str_char | escape )* '"'
-CHAR            ::= "'" ( str_char | escape ) "'"
+CHAR            ::= "'" [ str_char | escape ] "'"
 escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
 (* STRING has type `str` and CHAR has type `char` (Statics page, rules S1 and
-   S2). The rule that a CHAR holds exactly one byte, so `'é'` is rejected, is
-   a static check, not a lexical one. *)
+   S2). An empty CHAR, `''`, occupies one byte and holds no character.
+   Any other CHAR holds exactly one byte, so `'é'` is rejected. That is a
+   static check, not a lexical one. *)
 
 (* Punctuation and operators, longest match first: *)
 (*   + - * / % | & = ! ~ ^                                                  *)
@@ -138,7 +139,14 @@ declaration     ::= let_decl | type_decl | trait_decl | enforce_decl
 
 let_decl        ::= "let" [ "const" ] IDENTIFIER [ ":" annotation ] [ "=" expression ]
 (* Variables are mutable by default. `let const` makes the variable read-only,
-   and it then needs an initializer (Statics page, rule M1). *)
+   and it then needs an initializer (Statics page, rule M1). A `let` with no
+   initializer stores the empty collection when the type is an owned heap
+   collection (S3), zero of that type when it is a number (L8), `''` when it
+   is a `char` (S4), and `false` when it is a `bool` (L9). An array stores
+   that many empty elements when the element type has an empty value, and
+   otherwise the initializer is required on the declaration (S5). An enum, a
+   vari, a struct that contains either, a pointer, and a `str` have no
+   default: a use before a value is specified is an error (OC8, OC10). *)
 
 type_decl       ::= "type" IDENTIFIER [ "=" type_body ]
 type_body       ::= struct_type | enum_type | vari_type | annotation
@@ -245,7 +253,9 @@ type_name       ::= IDENTIFIER ( "::" IDENTIFIER )* [ generic_args ]
 struct_type     ::= "struct" [ generic_params ] "{" [ field_list ] "}"
 field_list      ::= field ( "," field )* [ "," ]
 field           ::= IDENTIFIER ":" annotation [ "=" expression ]
-(* The "=" initializer gives a default value for the field. *)
+(* The "=" initializer gives a default value for the field. An omitted field
+   in a literal uses only this default. S3, L8, S4, and L9 do not fill it.
+   An enum or vari field has no implicit default (OC8). *)
 
 enum_type       ::= "enum" [ ":" annotation ]
                     "{" [ enum_member ( "," enum_member )* [ "," ] ] "}"

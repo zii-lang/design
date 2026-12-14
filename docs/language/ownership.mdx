@@ -1,0 +1,192 @@
+---
+title: Ownership (layer 4)
+sidebar_position: 7
+---
+
+This page is the compile-time check for the rules M, B, F, D, O and C in
+[Statics](./statics.mdx). It runs on the monomorphic program, after the
+typing rules. A generic body treats a type variable as moved unless the
+bound includes `Copy` (R6, R10). The check does not change evaluation.
+Panic still does not drop anything.
+
+## Choices made while writing this check
+
+OC1, OC2 and OC4 were confirmed on 2026-12-13. OC3 was rejected the same day.
+An owned heap collection starts empty (OC5): `String` is `""`, and a list of
+`T` is an empty list of `T`. A number starts at zero of its type (OC6). A
+`char` starts as `''` and a `bool` starts as `false` (OC7). An enum, a vari,
+and a struct that contains either have no default (OC8). A fixed array stores
+one empty value per element when the element type has one (OC9). A pointer
+and a `str` have no default (OC10). The rest of the page is the check for
+rules that are already decided.
+
+| # | Choice | Status |
+|---|--------|--------|
+| OC1 | **Assignment order.** Evaluate the right-hand side, then drop the old value, then store. If the right-hand side moved the left-hand place, that place is not dropped again. | decided 2026-12-13 |
+| OC2 | **Drop order.** Locals of a scope end in reverse declaration order. After `Drop.drop`, the fields are dropped in declaration order. | decided 2026-12-13 |
+| OC3 | **No flag for a missing heap collection.** The proposal was that a place live on some paths and never assigned on others would use the O6 drop flag. Rejected: the declaration of an owned heap collection creates the empty collection (OC5). The flag stays for a partial move. | rejected 2026-12-13 |
+| OC4 | **A by-value pattern consumes the scrutinee** unless the scrutinee's type enforces `Copy`. A pointer pattern does not (K9). | decided 2026-12-13 |
+| OC5 | **An owned heap collection starts empty.** `let s : String;` owns `""`. A `let` of a list of `T` owns an empty list of `T`. The variable is live. An assignment drops that collection and stores the new one (OC1). The scope always drops it. | decided 2026-12-13 |
+| OC6 | **A number starts at zero of its type.** `let n : i32;` and `let n : u32;` own `0`. `let f : f32;` owns `0.0`. The variable is live. The other numeric types (`i8`, `i16`, `i64`, `isize`, `u8`, `u16`, `u64`, `usize`, `f64`) follow the same way (L8). | decided 2026-12-13 |
+| OC7 | **`char` starts as `''`, and `bool` starts as `false`.** Both variables are live. `''` occupies one byte and holds no character (S2, S4). | decided 2026-12-13 |
+| OC8 | **An enum or a vari has no default.** A use before a value is specified is a compile error. A struct that contains an enum or a vari, including through another struct, has no default either, and that use is the same error. An explicit initializer, or an assignment before the use, specifies the value. | decided 2026-12-13 |
+| OC9 | **A fixed array stores one empty element per slot.** `let a : T[n];` is live and holds `n` empty values of `T` when `T` has an empty value (S5). When `T` has none, the initializer is required on that declaration. | decided 2026-12-13 |
+| OC10 | **A pointer and a `str` have no default.** A use before a value is specified is a compile error. `let p : *T;` is not `null`. `let v : str;` is not an empty view (S6). | decided 2026-12-13 |
+
+## The graph
+
+One graph per function body, and one per `func` expression. A node is a
+straight sequence of statements. Edges are the control transfers:
+
+- Fall through to the next statement.
+- An ordinary `when` is a branch: the body, or the later clauses. `when all`
+  is not a branch. Its bodies run in source order, each seeing the state
+  left by the one before it (EC3).
+- A `loop` has a back edge to its header. `break` leaves without the loop's
+  `else`. `continue` goes to the header. The `else` runs only on the path
+  where no `when` body ran.
+- `goto` is an edge to that label (EC4, K10). Locals of scopes the edge
+  leaves are dropped. A `let` the edge lands on drops the previous value of
+  that name, then binds the new one.
+- `return` is an edge to the function exit.
+
+`?` is a `return` edge (the dynamics rule).
+
+## State
+
+A **place** is a local, a parameter, a capture, or a temporary. Temporaries
+die at the end of the statement that created them, unless a `let`, a
+`return`, or an argument takes them.
+
+Each place has an occupancy and a loan set.
+
+```
+occupancy ::= uninit | live | moved | maybe
+loan      ::= mut(owner) | shared(owner)
+```
+
+`uninit` is a `let` with no initializer, except an owned heap collection
+(OC5), a numeric type (OC6), `char`, and `bool` (OC7). The heap collection is
+`live` and owns the empty collection. `String` owns `""`. A list of `T` owns
+an empty list of `T`. A number is `live` and owns zero of its type: `0` for
+an integer, `0.0` for a float. `char` owns `''`, one byte that holds no character. `bool` owns `false`.
+An array whose element has an empty value is `live` and owns one empty
+element per slot (OC9). An enum, a vari, a struct that contains either, a
+pointer, and a `str` stay `uninit` (OC8, OC10). `live` means this place owns the value. `moved`
+means it was moved (O2). `maybe` means the incoming paths disagree (O6). A loan is a pointer or a `str` derived from an owner.
+`mut` comes from `&>` on a mutable place. `shared` comes from `const &>`,
+from `&>` of a `let const`, or from a `const *` parameter.
+
+A borrowing value (a pointer, a `str`, or a struct or array that contains
+one, D1, D2) records the loans it holds. A string literal's loan is static
+and never dies (F2).
+
+Copy is a property of the type, not of the place. A use of a `Copy` place
+leaves it `live` (O4). `Copy` and `Drop` do not apply to the same type (R6).
+
+## One statement
+
+The checker walks the statement left to right (EC1).
+
+**Use.** Reading a place requires `live`, and every loan it holds must still
+be valid. `uninit`, `moved`, `maybe` and a killed loan are errors (O2, O6,
+B4). A `let` of an owned heap collection is not `uninit`: it starts `live`,
+owning the empty collection (OC5). `let s : String;` owns `""`. A `let` of a
+number is not `uninit` either: it starts `live`, owning zero of its type (OC6).
+`let c : char;` owns `''`, and `let b : bool;` owns `false` (OC7). A `let`
+of `T[n]` owns `n` empty values of `T` when `T` has one (OC9). A use of
+an enum, a vari, a struct that contains either, a pointer, or a `str`,
+before a value is specified, is an error (OC8, OC10).
+
+**Copy or move.** A use of a `Copy` place is a copy. A use of any other owned
+place moves it: occupancy becomes `moved`, and every loan derived from it
+dies (O1, O5). The new owner is the `let`, the argument, the return slot, or
+the field being stored.
+
+**Borrow.** `&>e` and `const &>e` do not move `e`. They add a loan of `e`'s
+owner. The pointer is a borrowing value that holds that loan. Taking a second
+pointer is allowed. A later modification is what kills the other loans (B2):
+the pointer used to write stays valid, and every other loan of that owner
+dies (B4). A write through `const *` is already rejected by M2 and M5.
+
+**Fields and elements.** `let x = p.name` is an error when the field's type
+is not `Copy` (O7). The same for an array element. `p.name.clone()` and
+`&>p.name` are borrows of `p`, not moves. Any write to `p`, or to any field
+of `p`, kills every loan of `p` (D3). The whole value is invalid, including
+fields that are plain numbers.
+
+**Assignment.** Under OC1 the right-hand side runs first. That may move the
+left-hand place. Then, if the left-hand place is still `live`, its value is
+dropped. Then the new value is stored and the place is `live`. Assignment to
+`let const`, or through `const *`, is an error (M1, M2).
+
+**Call.** The callee is trusted at its signature. A parameter of an owned
+non-`Copy` type moves the argument. A parameter of `*T` or `const *T` borrows
+the argument's owner for the call. A `*T` parameter counts as a modification
+of that owner, so other loans of it die at the call (M5, B2). A `const *T`
+parameter does not. A returned borrowing value holds every loan of every
+borrowing argument (F1, F3). An owned result is a new temporary.
+
+**Pattern.** Under OC4 a by-value pattern moves the scrutinee unless it is
+`Copy`. The bindings are the new owners. A pointer pattern only borrows
+(K9). `let _ = e` moves or copies `e` and drops it at that statement (O3).
+
+**Closure.** Building a `func` captures at that point, not at the call. A
+`Copy` capture is copied (C2). Any other owned capture is moved (C1). A
+captured pointer is copied, and the closure holds that loan (C3). The
+closure's body is its own graph. A captured `*T` counts as a modification
+when the closure is called. A captured `const *T` does not.
+
+**Return.** The returned place is moved into the result, so it is not dropped
+(O3). A returned loan must come from a parameter or from static data. A loan
+of a local is an error (F2, B3).
+
+## Join
+
+At a node with several incoming edges, occupancies combine:
+
+| Incoming | Result |
+|----------|--------|
+| all the same | that occupancy |
+| any disagreement, including `live` with `moved` or `uninit` | `maybe` |
+
+A loan survives the join only when it is valid on every incoming edge.
+`maybe` cannot be used. It can only be dropped, and the drop is conditional.
+
+The graph is solved by walking edges until the state stops changing. Each
+step only turns a definite occupancy into `maybe`, or drops a loan, so the
+walk ends. A `loop` is that walk with its back edge included.
+
+## Drops
+
+On every edge that leaves a scope, including `return`, `goto`, `break`, and
+the end of a block, the locals of the scopes being left are dropped in
+reverse declaration order (OC2).
+
+| Occupancy at the edge | What is emitted |
+|-----------------------|-----------------|
+| `live` | a drop |
+| `moved`, `uninit` | nothing |
+| `maybe` | a drop guarded by the hidden flag (O6) |
+
+The flag is set when the place becomes `moved` or is left `uninit`, and
+cleared when it becomes `live`. Declaring an owned heap collection, a number,
+a `char`, a `bool`, or an array whose element has an empty value leaves the
+place `live`, so that declaration does not set the flag (OC5, OC6, OC7, OC9).
+An enum, a vari, a struct that contains either, a pointer, or a `str` is left
+`uninit` (OC8, OC10).
+
+A drop of a value runs in this order (R7, OC2):
+
+1. If the type enforces `Drop`, call `drop` with `self: *T`. The place is
+   still live for that call. Source still cannot write this call.
+2. Drop each field, or each payload of the active vari case, in declaration
+   order. `self` is a pointer and a field cannot be moved out (O7), so the
+   body cannot have moved a field. A field the body assigned to was dropped
+   by that assignment.
+
+A type that does not enforce `Drop` still drops its fields (O3, R7). A `Copy`
+value has no drop. A closure drops the values it captured (C4).
+
+Loans of a place die when it is dropped (B3). The check rejects a loan that
+would have to be used after that point.

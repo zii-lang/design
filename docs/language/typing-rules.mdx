@@ -398,7 +398,22 @@ e₀(e₁, e₂, …, eₖ)  is checked as  e₀(e₁)(e₂)…(eₖ)        (T-
 Γ ⊢ A ok
 ──────────────────────────────────── (T-LetUninit)
 Γ ⊢ let x : A; : unit ⊣ Γ, x :mut A
+```
 
+When `A` is an owned heap collection, evaluation stores the empty collection
+(S3, OC5). `String` stores `""`. A list of `T` stores an empty list of `T`.
+When `A` is a numeric type, evaluation stores zero of that type (L8, OC6):
+`0` for an integer, `0.0` for a float. When `A` is `char`, evaluation stores
+`''` (S4, OC7). When `A` is `bool`, evaluation stores `false` (L9, OC7).
+When `A` is `T[n]` and `T` has an empty value, evaluation stores `n` copies
+of that value (S5, OC9). When `T` has none, this rule does not apply: the
+initializer is required on the declaration. A later read of a stored value
+is a read of that value. For any other type the place has no value until an
+assignment. An enum, a vari, a struct that contains either, a pointer, and a
+`str` have no default, and a use before a value is specified is a compile
+error (OC8, OC10). Any other struct is one of those other types.
+
+```
 Γ ⊢ e : τ
 ────────────────────────────── (T-LetDiscard, V10)
 Γ ⊢ let _ = e; : unit ⊣ Γ
@@ -414,6 +429,7 @@ Notes:
 - `let const` requires an initializer.
 - Later `let`s with the same name shadow earlier ones (K5).
 - That a variable is initialized before use is checked in layer 4.
+  An owned heap collection already holds the empty collection (S3, OC5). A number already holds zero of its type (L8, OC6). A `char` already holds `''` (S4). A `bool` already holds `false` (L9). An array whose element has an empty value already holds one empty element per slot (S5). An enum, a vari, a struct that contains either, a pointer, and a `str` have no default (OC8, OC10).
 - Recursion (T-LetRec): when e is a `func` expression, x is also in scope
   inside e, at the same type, monomorphic within its own body (no
   polymorphic recursion).
@@ -622,7 +638,11 @@ the given fields g₁…gₖ are distinct and include every field without a defa
 Γ ⊢ N::<σ̄> { g₁ : e₁, …, gₖ : eₖ } : N<σ̄>
 ```
 
-Without a turbofish, σ̄ is inferred.
+Without a turbofish, σ̄ is inferred. An omitted field is filled only when
+the field declaration writes a default. S3, L8, S4, and L9 do not supply
+one. A `String` field with no `=` is required. A numeric field with no `=`
+is required. An enum or vari field has no implicit default (OC8). A struct
+that contains an enum or a vari has none either.
 
 ```
 Θ(N) = vari<ᾱ> { …, C { f₁ : A₁, …, fₙ : Aₙ }, … }
@@ -980,7 +1000,7 @@ them:
 
 | Gap | Waits for |
 |-----|-----------|
-| Initialization before use, moves, borrows, drops. `Copy` is R6 and `Drop`'s signature is R7; these rules say when a value is live | Ownership checker (layer 4) |
+| Initialization before use, moves, borrows, drops | [Ownership](./ownership.mdx). An owned heap collection starts empty (OC5, S3). A number starts at zero of its type (OC6, L8). `char` starts as `''` and `bool` as `false` (OC7). An array stores one empty element per slot when the element type has an empty value, and otherwise the initializer is required (OC9, S5). A pointer and a `str` have no default (OC10). An enum, a vari, or a struct that contains either has no default (OC8). Any other `let` with no initializer is `uninit` until assigned |
 | Prelude `Eq` and `Ord` for `str` and `String`. Resolution already covers an `enforce` once one exists | A later prelude `enforce` |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |

@@ -63,6 +63,8 @@ and `!`) is a separate grammar decision.
 | L5 | A negated integer literal, `-` applied directly to a NUMERIC, is typed as a single negative number. Its type comes from the expected type. If there is none, it defaults to **`i32`** (decided 2026-12-05). `let d = -1;` gives `d : i32`. |
 | L6 | The range check (L2) is applied to the final negative value, not to the number after the `-`. So `let m : i8 = -128;` is **valid**: `-128` is the minimum of `i8` (range -128 to 127), even though `128` by itself would not fit. `let n : i8 = -129;` is an error. With no expected type, the value must fit `i32` (L5). `let x = -3000000000;` is an error and is not widened to `i64`; write `let x : i64 = -3000000000;`. |
 | L7 | A negative literal whose expected type is unsigned is an error: `let u : u8 = -1;`. |
+| L8 | A `let` of a numeric type with no initializer stores zero of that type. The variable is live. `let n : i32;` and `let n : u32;` store `0`. `let f : f32;` stores `0.0`. The same zero applies to `i8`, `i16`, `i64`, `isize`, `u8`, `u16`, `u64`, `usize`, and `f64`. `let n;` with no type still takes its type from a later assignment. `let const` still needs an initializer (M1). Decided 2026-12-13 (OC6). |
+| L9 | `let b : bool;` stores `false`. The variable is live. `let const` still needs an initializer (M1). Decided 2026-12-13 (OC7). |
 
 L5 applies only when `-` is directly in front of the literal. It does not apply
 to `-(1)` (which is `-(1 : u32)`, an error) or to a variable:
@@ -92,13 +94,19 @@ type String = struct {
 };
 ```
 
-Both types are ordinary prelude structs. The type checker treats them
-specially in only two places:
+Both types are ordinary prelude structs. Literals are the special cases
+(S1, S2). A `let` with no initializer stores a value when the type is an
+owned heap collection (S3), a `char` (S4), a `bool` (L9), a number (L8),
+or an array whose element has an empty value (S5).
 
 | Rule | Statement |
 |------|-----------|
 | S1 | A string literal `"..."` has type `str`. It points into read-only memory that lives as long as the program. |
-| S2 | A character literal `'x'` has type `char`. It must hold exactly one byte after escapes are processed, so `'ab'` is an error, and so is `'é'` (2 bytes in UTF-8). |
+| S2 | A character literal has type `char`. Every `char` occupies one byte, including `''`. That byte holds no character. `'\0'` is the same value. Any other literal must hold exactly one byte after escapes are processed, so `'ab'` is an error, and so is `'é'` (2 bytes in UTF-8). |
+| S3 | A `let` of an owned heap collection with no initializer stores the empty collection. The variable is live. `String` starts as `""`. A list of `T` starts as an empty list of `T`. Assignment drops that collection and stores the new one (OC1). The scope always drops it. `let const` still needs an initializer (M1). Decided 2026-12-13; widened the same day from `String` alone (OC5). |
+| S4 | `let c : char;` stores `''`. The variable is live. The value occupies one byte and holds no character (S2). Decided 2026-12-13 (OC7). |
+| S5 | `let a : T[n];` stores `n` empty values of `T` when `T` has one. The variable is live. The storage is `n` elements. `T` has an empty value when it is an owned heap collection, a number, `char`, `bool`, or an array of such a `T`. When `T` has none, that `let` is a compile error and the initializer is required on the declaration. An enum, a vari, a pointer, a `str`, a struct that contains an enum or a vari, and an array of any of those have none. Decided 2026-12-13 (OC9). |
+| S6 | `let v : str;` has no default. A pointer has none either. A use before a value is specified is a compile error. `let p : *T;` is not `null`. Decided 2026-12-13 (OC10). |
 
 A `String` is built from a `str` through a library function that copies the
 text, so no implicit conversion is needed. Pointers use the normal pointer
@@ -210,8 +218,8 @@ annotation.
 | Rule | Statement |
 |------|-----------|
 | O1 | Each owned value has exactly one owner. `let t = s;`, passing `s` as an argument, returning it, or storing it in a field **moves** it, and the new place becomes the owner. |
-| O2 | A variable whose value was moved out can't be used until it is assigned again. This is checked at compile time. |
-| O3 | When an owner goes out of scope, its value is dropped. A moved-from variable is not dropped. Assigning to an owner drops its old value first. `let _ = e;` drops immediately (V10). |
+| O2 | A variable whose value was moved out can't be used until it is assigned again. A `let` with no initializer is the same until assigned, except an owned heap collection (S3), a number (L8), a `char` (S4), a `bool` (L9), and an array whose element has an empty value (S5), which already hold a value. An enum, a vari, a struct that contains one, a pointer, and a `str` have no default, and a use before a value is specified is an error (OC8, OC10). An array whose element has no empty value must have its initializer on the declaration (S5). This is checked at compile time. |
+| O3 | When an owner goes out of scope, its value is dropped. A moved-from variable is not dropped. Assigning to an owner evaluates the right-hand side, then drops the old value (OC1). The value from S3, L8, S4, L9, or S5 is that old value. A number, a `char`, and a `bool` enforce `Copy`, so that drop does nothing (R6). An array drops its elements. Replacing a `String` drops the previous string, including the starting `""`. `let _ = e;` drops immediately (V10). |
 | O4 | A value is copied instead of moved exactly when its type enforces the prelude trait `Copy` (R6). `let b = a` is that copy. Revised 2026-12-07. The 2026-12-05 rule, which copied every type that owned nothing and took no annotation, is superseded. The safety half remains in R6. |
 | O5 | A move counts as a modification for B2: moving `s` invalidates every pointer and view derived from `s`. |
 | O6 | If a variable is moved on only some paths (`if c => let t = s; endif;`), it can't be used afterwards. Whether to drop it at end of scope is decided at run time with a hidden flag. |
@@ -554,7 +562,4 @@ endif;
 | N2 | Only pointer types `*T` contain `null`. A value of any other type is never null, so absence must be written as `option<T>`. |
 | N3 | The `null` literal pattern only matches values of type `*T`. |
 
-## Next
-
-1. Turn the ownership rules (M, B, F, D, O, C) into a checking algorithm over
-   a control-flow graph (layer 4). R7 gives `Drop` its signature. The algorithm still decides which place is live when that call runs.
+`let p : *T;` has no value (S6, OC10). It is not the `null` literal. A use before a value is specified is a compile error.

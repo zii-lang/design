@@ -1,6 +1,6 @@
 ---
 title: Design insights
-sidebar_position: 8
+sidebar_position: 9
 ---
 
 These are the explanatory notes ("insights") from the design sessions, grouped
@@ -451,6 +451,52 @@ Reading list, roughly in order:
   and the function promised a `string`, the program is a type error, because
   the `return` did not run. The block is `never` only when nothing jumps
   past the `never` statement.
+
+## Ownership check
+
+*2026-12-13*
+
+- **The check is a walk over the control-flow graph.** Each place is
+  uninit, live, moved, or maybe. A loan dies when its owner is written,
+  moved, or dropped. `when all` is sequential, so the second body sees a
+  move done by the first.
+- **Two pointers may both exist.** B2 kills the other loans at the write,
+  not at the second `&`. A `const *` argument does not write, so a view
+  taken before `len_of(&>s)` stays valid.
+- **An owned heap collection starts empty (OC5, S3).** `let s : String;`
+  owns `""`. A `let` of a list of `T` owns an empty list of `T`. The variable
+  is live from the declaration. `s = String::from("hi")` drops `""` and stores
+  `"hi"`. If that assignment does not run, the variable stays `""`. The scope
+  drops whichever collection is there. The same-day widening covers every
+  owned heap collection, not `String` alone. A struct stays without a value
+  even when one of its fields is a `String`. The hidden flag is only for a
+  partial move (O6), not for this declaration.
+- **A number starts at zero of its type (OC6, L8).** `let n : i32;` and
+  `let u : u32;` own `0`. `let f : f32;` owns `0.0`. `i8`, `i16`, `i64`,
+  `isize`, `u8`, `u16`, `u64`, `usize`, and `f64` do the same. The variable
+  is live, so a read is legal. `let n;` with no type still waits for a later
+  assignment. A struct that contains a number stays without a value.
+- **`char` starts as `''`, and `bool` starts as `false` (OC7, S4, L9).**
+  Both are live. `''` occupies one byte and holds no character. A read is
+  legal. Rust's `char` is four bytes because it stores a Unicode scalar.
+  ZLang's `char` stays one UTF-8 byte, and the empty value still occupies
+  that byte.
+- **An enum or a vari has no default (OC8).** Using it before a value is
+  specified is a compile error. A struct that contains an enum or a vari,
+  including through another struct, has no default either, and that use is
+  the same error. An assignment before the use specifies the value.
+- **A fixed array stores one empty element per slot (OC9, S5).** `let a : T[n];`
+  is live when `T` has an empty value. The storage is `n` elements. When `T`
+  has none, the initializer is required on that declaration. An array of
+  pointers, of `str`, or of enums is that second case.
+- **A pointer and a `str` have no default (OC10, S6).** A use before a value
+  is specified is a compile error. `let p : *T;` is not `null`, which keeps
+  a missing pointer from looking like the null literal.
+- **Those starting values belong to a bare `let`.** A struct literal fills
+  an omitted field only from a default written on that field (T-Struct).
+  S3, L8, S4, L9, and S5 do not supply `""`, `0`, `''`, `false`, or empty
+  array slots for an omitted field. `let x = func…` at module
+  scope is still allocated empty until that statement runs (K7).
 
 ## Mechanizing the rules
 

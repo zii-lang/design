@@ -150,7 +150,9 @@ relation split into single steps.
 
 Resolved 2026-12-14: `Err(x)!!` prints `x`. The abort message is the `String`
 from `Show.show` of `x`, and `E` must enforce `Show` (EC6). `None!!` has no
-payload. Prelude `Show` enforces for built-in types are not written yet.
+payload. The prelude enforces `Show` for every integer width, `bool`, `char`,
+`String`, and `str` (decided 2026-12-14). The function text is written with
+the prelude. `f32`, `f64`, and pointers are not in that set.
 
 Resolved 2026-11-29: the value of `if`/`loop` expressions (see [Statics](./statics.mdx),
 "Values of statements") and which types may hold `null` (pointer types only).

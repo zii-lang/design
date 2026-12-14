@@ -452,7 +452,13 @@ Reading list, roughly in order:
 - **`Err(x)!!` prints `x` (EC6, decided 2026-12-14).** The abort message is
   the `String` from `Show.show` of `x`. `E` must enforce `Show`. `None!!`
   has no payload. The process still ends, so `Drop` does not run on `x`.
-  Prelude `Show` enforces for built-in types are not written yet.
+- **The prelude enforces `Show` for the abort payloads that have a fixed text
+  (decided 2026-12-14).** Every integer width, `bool`, `char`, `String`, and
+  `str`. An integer is decimal digits, with a minus sign only when the value
+  is negative. `bool` is `"true"` or `"false"`. `char` is a `String` of that
+  one byte, and `''` is `""`. `String` and `str` are those bytes. The
+  function text is written with the prelude. `f32`, `f64`, and pointers are
+  not in this set.
 
 ## Safety
 

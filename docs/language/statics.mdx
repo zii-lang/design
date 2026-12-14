@@ -472,6 +472,21 @@ Show::show(&>x);       // the Show method; &>x matches self: const *T
 
 `x.show()` with only `Show` enforced is the same call as `Show::show(&>x)`. For `self: T` the explicit receiver is the value, `Add::add(x, y)`, not a pointer.
 
+The prelude enforces `Show` for every integer width, for `bool`, for `char`,
+for `String`, and for `str` (decided 2026-12-14). Each enforce is an
+intrinsic. The function text is written with the prelude. What `show` returns
+is fixed:
+
+| Type | `show` returns |
+|------|----------------|
+| `i8` `i16` `i32` `i64` `isize` `u8` `u16` `u32` `u64` `usize` | Decimal digits. A minus sign only when the value is negative. `0` is `"0"`. `-1` is `"-1"`. |
+| `bool` | `"true"` or `"false"`. |
+| `char` | A `String` of that one byte. `''` is `""`. |
+| `String`, `str` | Those bytes as a `String`. |
+
+`f32`, `f64`, and pointers are not in this set. `Debug` is the R11 example
+above. It is not a prelude enforce.
+
 ```z
 trait FromU8<T> {
     from: func(x: u8) : T;

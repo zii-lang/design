@@ -3,7 +3,7 @@ title: Option, result and error handling
 sidebar_position: 8
 ---
 
-Status: design notes as of 2026-11-29. The syntax is normative in [Grammar](./grammar.mdx).
+Status: design notes as of 2026-11-29, updated 2026-12-16. The syntax is normative in [Grammar](./grammar.mdx).
 The typing sketches below are informal. The evaluation rules are normative in
 [Dynamics](./dynamics.mdx).
 
@@ -63,8 +63,7 @@ Binding rules for the statics:
   (or the short form's body).
 - In `c1 and c2`, the bindings of `c1` are also visible in `c2`.
 - Under `or`, both sides must bind the same names with the same types, or
-  neither side may bind anything. To start with, the simplest option is to forbid
-  bindings under `or` entirely.
+  neither side may bind anything (K4, C-Or, decided 2026-12-05).
 - Exhaustiveness: an `if` with no `else` whose patterns cover every case (for
   example `Ok` and `Err`) is exhaustive. Its type can then be the type of the
   branches instead of unit ([Statics](./statics.mdx), rule V5).
@@ -92,14 +91,12 @@ Restrictions for the first version:
 
 ## Returning an error, and aborting
 
-`?` returns the `Err`. `!!` ends the process. `boom` enforces `Show`, which
-`!!` requires (EC6).
+`?` returns the `Err`. `!!` ends the process. `boom` enforces the prelude
+trait `Show`, which `!!` requires (EC6). The prelude declares it as
+`trait Show<T> { show: func(self: const *T) : String; };`, so the program does
+not declare it again.
 
 ```z
-trait Show<T> {
-    show: func(self: const *T) : String;
-};
-
 type boom = struct {
     code: i32,
 };

@@ -35,7 +35,9 @@ panics.
 
 A whole module has no return type and is not inside a loop. `return`,
 `break`, `continue` and `goto` are rejected there by the typing rules, or
-`goto` is caught by the block that contains its label. So a module diverges,
+`goto` is caught by the block that contains its label. That a module-level
+`goto` is typed at all is K23 (decided 2026-12-16): the module body counts as the
+function in T-Goto. So a module diverges,
 panics, or finishes. That is the sentence on the
 [error-handling](./error-handling.mdx) page: a typed term is a value, or it
 steps, or it is panic. Divergence is an infinite sequence of steps, not a
@@ -60,7 +62,7 @@ call rules rely on.
 | an enum | `tag(d)` for a discriminant of that enum |
 | a vari | `case(d, …)` for a case of that vari, with payloads of the case's types |
 | `A → B` | a closure whose body was checked at `B`, or a positional constructor with that arity |
-| `str` | a byte string |
+| `str` | the struct `{ data, len }` (EC7), so field access on a `str` can step |
 
 `never` has no values. A `return`, `break`, `continue` or `goto` is typed
 `never` and does not produce one. `T-Never` is what lets that statement sit
@@ -89,7 +91,7 @@ that panic is what keeps the configuration from being stuck (EC2):
 
 | Situation | Why it is not stuck |
 |-----------|---------------------|
-| Integer `+`, `-`, `*`, `/`, `%`, `<<`, `++`, `--` cannot represent the result. `/` or `%` by zero. A shift count outside the bit width | panic |
+| Integer `+`, `-`, `*`, `/`, `%`, `++`, `--` cannot represent the result. (`<<` discards the bits shifted out and does not panic for that, EC2.) `/` or `%` by zero. A shift count outside the bit width | panic |
 | Index outside the array, `*>` of `null`, a pointer pattern on `null` | panic |
 | Load of an empty location, including a module-level function called before its `let` | panic. A `let` of a heap collection, a number, a `char`, a `bool`, or an array of empty values is not an empty location (S3, L8, S4, L9, S5). The ownership checker rejects a read of a location that is still empty, including an enum, a vari, a struct that contains either, a pointer, or a `str` (OC8, OC10) |
 | `!!` on `None` or `Err` | panic. `Err(x)!!` prints `x` through `Show` (EC6) |
@@ -141,7 +143,9 @@ The reasons, by group:
   not discarded.
 - **`loop`.** The result is `unit` (V8). Body values are discarded. `break`
   of this loop yields `unit`. `continue` starts another iteration, which is
-  the same typed configuration.
+  the same typed configuration. A loop typed `never` (V11, T-LoopForever)
+  has no `break` of its own and a condition that is always `true`, so it
+  never yields a value, and `never` needs none.
 - **Aggregates.** Each field or element is evaluated at the type the
   declaration gives it, then stored. A struct default was checked at the
   field's type in the empty environment.
@@ -154,7 +158,7 @@ can reach a label after that statement. The block then has the last
 statement's type, and that type has to match the context.
 
 ```z
-let f = func() : string {
+let f = func() : str {
     goto L;
     return "ok";
     label L:
@@ -162,7 +166,7 @@ let f = func() : string {
 };
 ```
 
-`return "ok"` does not run. The call yields `1`, which is not a `string`, so
+`return "ok"` does not run. The call yields `1`, which is not a `str`, so
 this is a type error. A `never` statement that nothing jumps past still makes
 the rest a warning, and the block stays `never`.
 

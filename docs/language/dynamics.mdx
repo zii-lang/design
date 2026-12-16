@@ -13,7 +13,8 @@ ownership checker, and `Drop` are not evaluated here.
 
 ## Choices made while writing these rules
 
-EC1–EC4 were confirmed on 2026-12-12. EC5 was decided on 2026-12-14.
+EC1–EC4 were confirmed on 2026-12-12. EC5 and EC6 were decided on
+2026-12-14. EC7 was decided on 2026-12-16.
 Everything else on this page is the
 evaluation of a rule that was already decided. `&&`, `||` and `??` already
 skip their right operand. `?` and `!!` already have their outcomes in
@@ -22,11 +23,12 @@ skip their right operand. `?` and `!!` already have their outcomes in
 | # | Choice | Status |
 |---|--------|--------|
 | EC1 | **Left to right.** Operands of a call, of a binary operator other than `&&`, `||` and `??`, of an array, and of a struct or vari literal are evaluated left to right. A place is evaluated before the value stored into it. Written fields run in source order. A struct field's default runs after those, in declaration order, and it sees no local variables. | decided 2026-12-12 |
-| EC2 | **Runtime failures are panic.** Panic if an integer `+`, `-`, `*`, `/`, `%`, `<<` or `++`/`--` cannot represent its result, if `/` or `%` has a zero divisor, if a shift count is negative or not less than the bit width, if an index is outside the array, or if a pointer used by `*>` or by a pointer pattern is `null`. `/` truncates toward zero, and `a == (a / b) * b + (a % b)` when `b` is not zero (`%` takes the sign of `a`). `>>` on a signed value replicates the sign bit. Floats are IEEE-754, including equality (`NaN` equals nothing, `−0` equals `+0`), and a float operation does not panic. | decided 2026-12-12 |
+| EC2 | **Runtime failures are panic.** Panic if an integer `+`, `-`, `*`, `/`, `%` or `++`/`--` cannot represent its result, if `/` or `%` has a zero divisor, if a shift count is negative or not less than the bit width, if an index is outside the array, or if a pointer used by `*>` or by a pointer pattern is `null`. `/` truncates toward zero, and `a == (a / b) * b + (a % b)` when `b` is not zero (`%` takes the sign of `a`). `<<` keeps the low bits that fit the width and discards the bits shifted out, and does not panic for that, as in C, Go and Rust (2026-12-16). `>>` on a signed value replicates the sign bit. Floats are IEEE-754, including equality (`NaN` equals nothing, `−0` equals `+0`), and a float operation does not panic. | decided 2026-12-12 |
 | EC3 | **Clauses.** Ordinary `when` clauses are first-match: the first true one runs, and later ordinary clauses are not tested. A `when all` clause runs whenever its own condition is true, in source order, whether or not an ordinary clause runs. `else` runs only when no clause ran. A `loop` repeats while a clause ran. `break` leaves the loop and does not run its `else`. `continue` starts the next iteration. | decided 2026-12-12 |
 | EC4 | **`goto`.** It transfers to that label in the same function. Statements it skips do not run. A `let` it lands on runs again and rebinds the name. Leaving a loop this way does not run the loop's `else`. | decided 2026-12-12 |
 | EC5 | **Panic ends the process.** The outcome `panic` aborts the process. `Drop` does not run. The operating system reclaims the address space, including heap buffers. There is no handler and no unwind. | decided 2026-12-14 |
 | EC6 | **`Err(x)!!` prints `x`.** The abort message is the `String` from `Show.show` of `x`. `E` must enforce `Show`. `None!!` has no payload. | decided 2026-12-14 |
+| EC7 | **`str` and `String` are struct values.** A string literal of n bytes evaluates to `struct(data = ptr(ℓₛ[0]), len = n)`, where ℓₛ is a read-only location, allocated before the program runs, that holds `array(byte(b₁), …, byte(bₙ))`. `empty(String)` is `struct(data = null, len = 0, cap = 0)`. A string literal pattern compares the `len` bytes at `data`. Statics declares both types as ordinary prelude structs, so their fields exist at run time. | decided 2026-12-16 |
 
 `Err(x)!!` prints `x` through `Show` (EC6). Any other panic carries no value.
 
@@ -55,7 +57,7 @@ is panic. The ownership checker rejects that read. Panic ends the process
 Values:
 
 ```
-v ::= n | true | false | unit | byte(b) | text(s) | null
+v ::= n | true | false | unit | byte(b) | null
     | ptr(π) | array(v₁, …, vₙ)
     | struct(f₁ = v₁, …, fₙ = vₙ)
     | tag(d)                          enum discriminant
@@ -65,8 +67,8 @@ v ::= n | true | false | unit | byte(b) | text(s) | null
 ```
 
 n is an integer in the range of its static type, or a float. `byte(b)` is a
-`char`. `text(s)` is a `str`. Places, used by assignment, `&>` and pointer
-patterns:
+`char`. A `str` or `String` is a struct value (EC7).
+Places, used by assignment, `&>` and pointer patterns:
 
 ```
 π ::= ℓ | π[i] | π.f | π@k | π@f
@@ -107,7 +109,7 @@ there, is panic.
 Σ; ρ ⊢ n ⇓ val(n)          the literal's integer or float, after L2 and L6
 Σ; ρ ⊢ true ⇓ val(true)    Σ; ρ ⊢ false ⇓ val(false)
 Σ; ρ ⊢ 'c' ⇓ val(byte(b))  b the byte after escapes
-Σ; ρ ⊢ "…" ⇓ val(text(s))
+Σ; ρ ⊢ "…" ⇓ val(struct(data = ptr(ℓₛ[0]), len = n))     EC7: ℓₛ read-only, n bytes
 Σ; ρ ⊢ null ⇓ val(null)
 Σ; ρ ⊢ () nothing          there is no unit literal; unit is the value of
                            an empty block, of `let`, and of assignment
@@ -167,7 +169,8 @@ representation of that width. On `bool`, `true` is 1 and `false` is 0, and
 the result is `bool`. `~` inverts every bit of an integer. `-` on a signed
 integer or a float negates it. `!` negates a `bool`.
 
-`<<` and `>>` shift by the second value. `>>` on an unsigned value inserts
+`<<` and `>>` shift by the second value. `<<` keeps the low bits that fit the
+width and discards the rest (EC2). `>>` on an unsigned value inserts
 zeroes. `>>` on a signed value replicates the sign bit (EC2).
 
 `==` is true when the two values are the same number (IEEE for floats), the
@@ -365,6 +368,10 @@ the next iteration. A `break` or `continue` of an outer loop propagates. The
 `else` body is outside the loop: a `break` there belongs to an outer loop,
 which the typing rules already require.
 
+A loop typed `never` by V11 has no `else` and no `break` of its own, and
+its condition is always `true`. So it never yields `val(unit)`: it diverges,
+or ends in `ret`, panic, an outer `break` or `continue`, or `goto`.
+
 `label ℓ:` immediately before a loop makes `break ℓ` and `continue ℓ` name
 that loop (K11). Without a label, they name the innermost loop.
 
@@ -413,7 +420,7 @@ function. `x` is the error value that was inside `Err`.
 
 `??` evaluates the right operand only for `None` and `Err`. The result is the
 inner value of `Some` or `Ok`, or else the value of the right operand. The
-`Err` payload is discarded. Layer 4 is what will drop it.
+`Err` payload is discarded. Layer 4 is what will drop it (OC11).
 
 `!!` yields the inner value of `Some` or `Ok`. `None!!` is panic with no
 payload. `Err(x)!!` calls `Show.show` on `x` and aborts with that `String`
@@ -436,11 +443,14 @@ Aliases are expanded before evaluation. Type arguments are erased.
 
 These rules run on the monomorphic program. A generic function is one
 specialized copy per concrete type (R3). A trait method call is an ordinary
-call to the one `enforce` body that R5 allows. The prelude arithmetic,
+call to the one `enforce` body that R5 allows. A method call through a
+pointer (K27) evaluates `*>p` as a place first, so a `null` `p` panics (EC2). The prelude arithmetic,
 bitwise, comparison and shift operations on the built-in numeric types, on
 `bool`, on `char`, on enums and on pointers are the operator rules above, not
 user bodies. `Copy`'s `clone` is the same copy these rules already perform
-when a value is stored. `Drop.drop` is not called.
+when a value is stored. `Drop.drop` is not called. An associated type is
+replaced by the type its `enforce` defines, then erased with the other
+types (R18, R19).
 
 ## Relation to safety
 

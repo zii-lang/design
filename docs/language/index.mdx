@@ -27,8 +27,8 @@ projects implement what is written here.
 |-------|----------|--------|
 | 1 | Core typing: literals, variables, functions, control flow, patterns | Rules written |
 | 2 | Generics, `option`, `result`, error operators | Rules written. Evaluation written 2026-12-12 |
-| 3 | Traits through widening conversions | Rules written 2026-12-08, R1–R12. K18 and K19 confirmed |
-| 4 | Ownership checking: moves, borrows, drops | Algorithm written 2026-12-13. OC1, OC2, OC4, OC5–OC10 decided. OC3 rejected |
+| 3 | Traits: several parameters, associated types, prelude traits, conversions | Rules written 2026-12-08, R1–R12. R14–R22 and K27 decided 2026-12-16 |
+| 4 | Ownership checking: moves, borrows, drops | Algorithm written 2026-12-13. OC1, OC2, OC4–OC14 decided |
 
 A `let` of an owned heap collection starts empty (S3, OC5). A `let` of a
 number starts at zero of that type (L8, OC6). `let c : char;` starts as `''`, one byte that holds no character.

@@ -16,6 +16,8 @@ say which typings are correct, not how to find them. How to find them is in
 
 K1–K17 were proposed while writing the layer 1–2 rules and are confirmed.
 K18 and K19 were confirmed on 2026-12-08. K20 and K21 were decided on 2026-12-12.
+K22–K24 were written on 2026-12-16 to close gaps found in a consistency
+review, and were confirmed the same day, as were K25–K27. Each row gives its status.
 
 | # | Choice | Where |
 |---|--------|-------|
@@ -26,7 +28,7 @@ K18 and K19 were confirmed on 2026-12-08. K20 and K21 were decided on 2026-12-12
 | K5 | **Shadowing is allowed.** `let x = 1; let x = "a";` hides the first `x`. | T-Let |
 | K6 | **`type N = struct/enum/vari …` creates a new nominal type; any other `type N = A` is a transparent alias.** `struct`, `enum` and `vari` may only appear on the right of a `type` declaration. There are no anonymous struct types. | Declarations |
 | K7 | **Module-level functions are mutually recursive.** Every module-level `let x = func…` is visible in every other one. All other statements are checked in order. `type` declarations are visible in their whole block, including in themselves. | T-Module |
-| K8 | **`.` and `[]` see through pointers.** `p.f` works when `p : *S` or `const *S`, as if it were `(*>p).f`. | P-FieldPtr |
+| K8 | **`.` and `[]` see through pointers.** `p.f` works when `p : *S` or `const *S`, as if it were `(*>p).f`. Method calls do the same since 2026-12-16 (K27). | P-FieldPtr |
 | K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
 | K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
 | K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
@@ -40,6 +42,12 @@ K18 and K19 were confirmed on 2026-12-08. K20 and K21 were decided on 2026-12-12
 | K19 | **Operator method names.** The method is the trait name in lowercase: `add`, `sub`, `mul`, `div`, `rem`, `neg`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `bitnot`, `eq`. `Ord` stays `lt`, `le`, `gt`, `ge`. | T-TraitOp |
 | K20 | **Variant cases.** A `vari` case is a unit name, a positional list in parentheses, or a brace list of real fields. A name in parentheses is a label. Brace fields are required by name when the value is built and when it is matched. Decided 2026-12-12. | T-VariLit, P-CtorFields |
 | K21 | **A skipped `return` does not type the block.** The block has type `never` only when control cannot fall off its end. A `goto` that can reach a label after a `never` statement makes the end reachable, so the type is the last statement's type. Decided 2026-12-12. | T-BlockDiverge |
+| K22 | **Signedness is checked after defaults.** T-Neg's requirement that the operand be signed is a check, like the range checks (L2, L6). It does not solve an integer variable. So `let a = 1; let b = -a;` defaults `a` to `u32`, and then `-a` is an error, as L5 states. `let b : i32 = -a;` still works, because T-Neg's result type is the operand's type, and unification gives `a : i32`. **decided** 2026-12-16, derived from L5. | T-Neg, inference |
+| K23 | **The module body is one function body for `goto`.** K10 and T-Goto say "the same function". At module level, the module's statements count as that function. So a module-level `goto` targets a label in its own block or an enclosing one, which is what Safety assumes. **decided** 2026-12-16, derived from K10 and the Safety page. | T-Goto |
+| K24 | **Half-conditions use the operator traits.** C-Half accepts ⊕ at σ when T-Eq, T-Ord or T-TraitOp (for `Eq` or `Ord`) types it. Before this, `a == b` worked for a user type that enforces `Eq`, but `when == b` did not. T-CompAssign already includes T-TraitOp. **decided** 2026-12-16, derived from R9. | C-Half, C-PassAll |
+| K25 | **Prelude trait names are reserved.** A module may not declare a trait with the name of a prelude trait (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, the operator traits). Otherwise a local `trait Show` would hide the prelude one, and `e!!` (EC6) would no longer see the user's `enforce`. Decided 2026-12-16. | WF-Trait |
+| K27 | **Methods see through one pointer, as fields do (K8).** When `p : *S` or `const *S` and `p.m` is not a field, T-Method first looks for `m` on the pointer type itself. Only when that finds nothing does it look at `S`, as if the call were `(*>p).m`. The pointer is tried first because the prelude enforces `Copy`, `Clone` and `Eq` for pointers, so `p.clone()` copies the pointer and `p.eq(q)` compares pointers. One level only, the same as K8: `* *S` does not reach `S`. Through `const *S`, a `self: *S` method is rejected (M2, P-DerefConst). A `self: S` method through a pointer copies when `S` enforces `Copy`, and is otherwise an error, because it moves out through the pointer (O8), unless the result is stored straight back into `*>p` (O9). A `null` pointer panics at the call (EC2). Decided 2026-12-16. | T-Method, T-MethodPtr |
+| K26 | **A borrowed receiver may be a temporary.** When T-Method or T-TraitOp borrows a receiver or operand that is not a place, the compiler stores it in a hidden local that lives until the end of the statement, and borrows that. So `a == make_point()`, `f().clone()` and `"hi".show()` type-check. `&>f()` written in source stays an error (K17). A borrowing result from such a call borrows the hidden local, so it cannot be used after the statement (B3). Decided 2026-12-16. | T-Method, T-TraitOp |
 
 ## Notation
 
@@ -236,9 +244,8 @@ case has no scheme here; `N::C { … }` is T-VariLit. Under K15, a bare
 
 Layer 3 (statics R9, decided 2026-12-08) desugars these tokens to prelude
 traits. The rules below are the intrinsic cases for the prelude types. A
-user type that enforces the trait uses the same token. `<<` and `>>` now
-require both operands to have the same type. Until 2026-12-08 the count
-could be a different integer type.
+user type that enforces the trait uses the same token. `<<` and `>>`
+require both operands to have the same type.
 
 ```
 Γ ⊢ e₁ : ν    Γ ⊢ e₂ : ν    ⊕ ∈ {+, -, *, /, %}
@@ -457,7 +464,7 @@ When no `goto` reaches past the `never` statement, the later statements are
 unreachable: a warning, not an error, and the block has type `never`. When a
 `goto` can reach a later label, K21 keeps the type of the last statement, and
 that type has to match the context. `goto L; return "ok"; label L: 1;` inside
-a function that returns `string` is a type error, because the call yields `1`.
+a function that returns `str` is a type error, because the call yields `1`.
 
 ```
 R ≠ ·    Γ ⊢ e : R                         R = unit
@@ -473,6 +480,8 @@ L says "inside a loop"    (ℓ ∈ L if a label is given)
 Γ ⊢ goto ℓ; : never ⊣ Γ
 ```
 
+At module level, "the same function" is the module body (K23, decided 2026-12-16).
+
 ## Conditions
 
 H₀ is the list of header types of the enclosing `if`/`loop`. H is the part of
@@ -483,14 +492,17 @@ that list not yet consumed.
 ──────────────────────── (C-Expr)             ─────────────────────────── (C-Is)
 Γ; H₀; H ⊢ e ⇒ ∅ ⊣ H                          Γ; H₀; H ⊢ e is p ⇒ Δ ⊣ H
 
-H = σ · H′    Γ ⊢ e : σ    ⊕ valid at σ by T-Eq or T-Ord
-────────────────────────────────────────────────────────── (C-Half)
+H = σ · H′    Γ ⊢ e : σ    ⊕ valid at σ by T-Eq, T-Ord, or T-TraitOp (K24)
+──────────────────────────────────────────────────────────────────────── (C-Half)
 Γ; H₀; H ⊢ ⊕ e ⇒ ∅ ⊣ H′
 
 H = σ · H′    Γ ⊢ p : σ ⇒ Δ
 ────────────────────────────── (C-IsHalf)
 Γ; H₀; H ⊢ is p ⇒ Δ ⊣ H′
 ```
+
+The T-TraitOp case of C-Half is K24 (decided 2026-12-16). "⊕ valid at ρ" in C-PassAll
+and C-Exact reads the same way.
 
 When H is empty, C-Half and C-IsHalf can't apply. That is the "more
 half-conditions than headers" error from the README.
@@ -572,6 +584,17 @@ L′ = L plus "inside a loop", plus ℓ if the loop is labeled
 The `else` body of a loop is checked with L, not L′: it is not inside the
 loop.
 
+```
+the loop has exactly one clause, its condition is the literal true, and there is no else
+the body is checked as in T-Loop
+no break in the body names this loop (bare inside it, or by its label)
+──────────────────────────────────────────────────────────────── (T-LoopForever, V11)
+Γ ⊢ loop … endloop : never
+```
+
+The short form `loop true => s endloop` is that one clause. A nested
+loop's bare `break` names the nested loop, so it does not count.
+
 ## Patterns
 
 ```
@@ -620,14 +643,18 @@ Notes:
 ──────────────────────────────── (T-TryOpt)   ─────────────────────────────────────── (T-TryRes)
 Γ ⊢ e? : τ                                     Γ ⊢ e? : τ
 
-Γ ⊢ e : option<τ>  or  result<τ, ε>    Γ ⊢ d : τ          Γ ⊢ e : option<τ>  or  result<τ, ε>
-────────────────────────────────────────── (T-Coalesce)  ──────────────────────────────────── (T-Unwrap)
-Γ ⊢ e ?? d : τ                                            Γ ⊢ e!! : τ
+Γ ⊢ e : option<τ>  or  result<τ, ε>    Γ ⊢ d : τ
+────────────────────────────────────────── (T-Coalesce)
+Γ ⊢ e ?? d : τ
+
+Γ ⊢ e : option<τ>                Γ ⊢ e : result<τ, ε>    Γ; Ψ ⊢ ε : Show
+────────────────── (T-Unwrap)    ──────────────────────────────────────── (T-Unwrap)
+Γ ⊢ e!! : τ                      Γ ⊢ e!! : τ
 ```
 
 The error type ε must be identical on both sides of T-TryRes; there is no
 conversion between error types. `e!!` on `result<τ, ε>` requires `ε : Show`
-(EC6). `Show.show` takes `const *ε` and returns the `String` used as the
+(EC6), which is the premise of the second T-Unwrap case. `Show.show` takes `const *ε` and returns the `String` used as the
 abort message. `e!!` on `option` has no such bound. The program is in
 [Error handling](./error-handling.mdx).
 
@@ -685,7 +712,7 @@ Aliases are expanded before orphan, overlap, satisfaction and `Copy` (K6). A
 parameter that occurs only behind `*` still counts as occurring.
 
 Ψ₀ is the prelude. Its `enforce` blocks are exactly the ones statics lists
-for `Copy`, `Clone`, `Drop`, the operator traits and the R12 table. They are
+for `Copy`, `Clone`, `Drop`, `Show`, `View`, the operator traits, and `From` (R12, R14). They are
 already accepted by the rules below. `String` enforces `Drop`. `*τ` and
 `const *τ` enforce `Copy` for every τ. `τ[n]` enforces `Copy` when τ does.
 No rule here adds `Eq` or `Ord` for `str` or `String`.
@@ -888,14 +915,28 @@ e′ is e, &>e, or the borrow of type const *τ, and Γ ⊢ e′ : A₁
 Γ ⊢ e.m : ρ
 ```
 
+```
+Γ ⊢ e : *τ  (resp. const *τ)
+T-Method finds no candidate for e.m at the pointer type itself
+Γ ⊢ (*>e).m : ρ  by T-Method, where *>e is a place mut (resp. const)
+──────────────────────────────────────────────────────── (T-MethodPtr, K27)
+Γ ⊢ e.m : ρ
+```
+
+T-MethodPtr needs no new receiver rule. For `self: *τ` the receiver is
+`&>*>e`, which is the pointer `e` itself, and it needs a mutable place, so a
+`const *τ` subject is rejected. For `self: const *τ` it is `const &>*>e`.
+For `self: τ` it is the value `*>e`, which layer 4 copies or rejects (O8).
+
 Zero candidates: `e.m` is not a method. Two or more: `e.m` is an error. A trait
 that lists `add` and `mul` contributes only the name being looked up, so
 `T : Num` types both `e.add` and `e.mul`. The parentheses are an ordinary
 call (T-App, T-App0). `s.clone` therefore has
 type `unit → s's type`, and `s.clone()` applies it. `t.add` has type
 `τ → τ`. The borrow uses T-AddrOf, T-AddrOfConst, T-ConstAddrOf and T-Const,
-so a temporary still cannot be borrowed (K17) and a `let const` receiver
-cannot be passed as `self: *τ` (M3). Whether the by-value receiver is copied
+so a `let const` receiver cannot be passed as `self: *τ` (M3). A receiver
+that is not a place is stored in a hidden local and borrowed there (K26).
+`&>f()` written in source is still an error (K17). Whether the by-value receiver is copied
 or moved is layer 4.
 
 ```
@@ -917,7 +958,7 @@ not also use T-TraitOp. A literal `-n` stays T-NegInt.
 | Token | Trait | Method | Result |
 |-------|-------|--------|--------|
 | `+` `-` `*` `/` `%` | `Add` `Sub` `Mul` `Div` `Rem` | `add` `sub` `mul` `div` `rem` | τ |
-| prefix `-` on a name | `Neg` | `neg` | τ |
+| prefix `-` on an operand that is not a literal | `Neg` | `neg` | τ |
 | `&` &#124; `^` | `BitAnd` `BitOr` `BitXor` | `bitand` `bitor` `bitxor` | τ |
 | `<<` `>>` | `Shl` `Shr` | `shl` `shr` | τ |
 | `~` | `BitNot` | `bitnot` | τ |
@@ -947,21 +988,91 @@ Both shift operands have type τ. K19 names the methods.
 
 ### Widening
 
-The source type of each R12 trait is the one in the statics table. The
-destination is the trait parameter. `from` has no `self`.
+Conversions are the trait `From<T, S>` (R20): `T` is the destination, the
+type after `for`, and `S` is the source. `from` has no `self`.
 
 ```
 e = N::from(e₁)
 N names a type, and N::from is not a constructor or an enum member
-Γ ⊢ e₁ : σ
-exactly one R12 trait Q has source σ and Γ; Ψ ⊢ N : Q
-──────────────────────────────────────────────────── (T-From, R12)
+Γ ⊢ e₁ : σ    Γ; Ψ ⊢ N : From<σ>   (T-Sat2)
+──────────────────────────────────────────── (T-From, R12, R14, R20)
 Γ ⊢ N::from(e₁) : N
 ```
 
-`FromU8::from(e₁)` is T-TraitPath plus T-Inst, not T-From. The expected type
-supplies the destination. A pair that is not in the table has no `enforce`,
-so T-Sat fails for it. There is no cast.
+`String::from("hi")` is `From<str> for String` (R14). An integer literal
+argument with nothing else to fix its type takes the default (L1), so
+`i64::from(5)` is `From<u32> for i64`. `From::from(e₁)` is T-TraitPath plus
+T-Inst: the expected type supplies the destination. A pair that is not in
+the table has no `enforce`, so T-Sat2 fails for it. There is no cast.
+
+### Several parameters and associated types (R17–R22)
+
+These rules extend the ones above. With no extra parameters and no
+associated types they are the same rules. The features are decided
+(2026-12-16), and so are R19–R22.
+
+Types gain a projection, `τ::A` for an associated type `A`, and the explicit
+form `Q<τ, ρ̄>::A` (R19).
+
+```
+trait Q<α, β₁ … βₖ> { type Aⱼ [: Cⱼ];  mᵢ : func(…) [: Bᵢ] }
+α and the βs distinct, none with a bound
+the names Aⱼ and mᵢ distinct
+each method type well formed under α, β̄, with a bare Aⱼ read as α::Aⱼ
+──────────────────────────────────────────────────────────────── (WF-Trait2, R17, R18)
+Ψ(Q) = trait<α, β̄> { Aⱼ [: Cⱼ];  mᵢ : τᵢ }
+
+Ψ(Q) = trait<α, β̄> { Aⱼ [: Cⱼ];  mᵢ : τᵢ }
+enforce<γ̄ | C> Q<ρ₁ … ρₖ> for σ { type Aⱼ = ωⱼ; items }
+Orphan-Trait or Orphan-Type holds for Q and σ
+every γ occurs in σ or in ρ̄
+each Aⱼ is defined exactly once, and each ωⱼ is well formed under γ̄
+[ Γ; Ψ ⊢ ωⱼ : Q′ for each Q′ in Cⱼ ]                     (R22)
+the item names are exactly the mᵢ, each at τᵢ[σ/α, ρ̄/β̄, ω̄/α::Ā]
+each body type-checks as in WF-Enforce
+──────────────────────────────────────────────────────────────── (WF-Enforce2, R2, R17, R18)
+the enforce enters Ψ
+```
+
+```
+Ψ has enforce<γ̄ | C> Q<ρ̄> for σ
+θ substitutes γ̄, with σ θ = τ and ρ̄ θ = τ̄ after alias expansion
+θ is the only such substitution, and the bounds C θ hold
+──────────────────────────────────────────────── (T-Sat2, R3, R17)
+Γ; Ψ ⊢ τ : Q<τ̄>
+
+α : Q<τ̄> ∈ Γ
+─────────────────── (T-Bound2, R10, R17)
+Γ; Ψ ⊢ α : Q<τ̄>
+```
+
+A bound `T : From<u8>` puts the fact `T : From<u8>` in Γ. WF-Overlap reads
+"σ θ = ρ φ" as the whole list: the type after `for` and every parameter.
+
+```
+Γ; Ψ ⊢ τ : Q<τ̄> by T-Sat2, through an enforce that defines A = ω, with θ
+τ has no other trait that declares A
+─────────────────────────────────────────── (T-ProjConcrete, R19)
+τ::A ≡ ω θ
+
+α : Q<τ̄> ∈ Γ    Q declares A    no other fact of α supplies an A
+─────────────────────────────────────────── (T-ProjVar, R19)
+Γ ⊢ α::A ok                 an abstract type, equal only to itself
+
+α : Q<τ̄> ∈ Γ    Ψ(Q) declares A : C      (R22)
+─────────────────────────────────────────── (T-ProjBound)
+Γ; Ψ ⊢ α::A : Q′ for each Q′ in C
+```
+
+`≡` is used by unification: a projection on a concrete type is replaced by
+its definition before two types are compared. After monomorphization no
+projection is left.
+
+T-Method and T-TraitOp use T-Sat2. The candidate set S holds pairs of a
+trait and a parameter list. The argument types and the expected type must
+leave exactly one pair, or the call is ambiguous (R17).
+
+T-From, above, uses T-Sat2.
 
 ## Inference algorithm
 
@@ -985,14 +1096,17 @@ them:
 4. **No automatic generalization** (K3). Only T-LetGen introduces `∀`, and
    only for explicit `func<ᾱ>`. Instantiation (T-Var) gives fresh variables
    for ᾱ, or the turbofish types.
-5. **Range checks** (L2, L6) run after defaults are applied.
+5. **Range checks** (L2, L6) run after defaults are applied. So does
+   T-Neg's signedness check (K22, decided 2026-12-16): it never solves a variable.
 6. **Exhaustiveness** (V5, T-IfFull). The clauses are exhaustive if every
    clause condition is built only from C-IsHalf, C-Half and C-Is joined by
    `and`, there is no `all`, and the pattern matrix (one column per header)
    covers every value. The coverage check is the "usefulness" algorithm from
    Maranget, *Warnings for pattern matching* (JFP 2007). Any other form of
    condition counts as not exhaustive, so an `else` is needed for a value.
-7. **Traits.** Ψ is built before the statements (K18). WF-Copy walks field
+7. **Traits.** Ψ is built before the statements (K18). Satisfaction
+   unifies the whole parameter list (T-Sat2), and a projection on a type
+   that becomes concrete is replaced by its definition (T-ProjConcrete). WF-Copy walks field
    types in WF-Size order, starting from Ψ₀. Overlap is unification of the
    types after `for`, then a check that the bounds are satisfiable. A type
    variable takes methods only from its bound facts. T-Inst runs where a

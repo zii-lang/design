@@ -4,34 +4,42 @@ sidebar_position: 7
 ---
 
 This page is the compile-time check for the rules M, B, F, D, O and C in
-[Statics](./statics.mdx). It runs on the monomorphic program, after the
-typing rules. A generic body treats a type variable as moved unless the
-bound includes `Copy` (R6, R10). The check does not change evaluation.
+[Statics](./statics.mdx). It runs after the typing rules. A generic body
+treats a type variable as moved unless the bound includes `Copy` (R6, R10).
+An abstract associated type `α::A` is treated the same way: moved, unless
+R22 bounds it by `Copy`.
+That sentence needs the generic body itself, so the check cannot run only on
+the monomorphic program. OC13 (decided 2026-12-16) settles the order. The check does
+not change evaluation.
 A panic ends the process and does not run `Drop` (EC5).
 
 ## Choices made while writing this check
 
-OC1, OC2 and OC4 were confirmed on 2026-12-13. OC3 was rejected the same day.
+OC1, OC2 and OC4 were confirmed on 2026-12-13.
 An owned heap collection starts empty (OC5): `String` is `""`, and a list of
 `T` is an empty list of `T`. A number starts at zero of its type (OC6). A
 `char` starts as `''` and a `bool` starts as `false` (OC7). An enum, a vari,
 and a struct that contains either have no default (OC8). A fixed array stores
 one empty value per element when the element type has one (OC9). A pointer
-and a `str` have no default (OC10). The rest of the page is the check for
-rules that are already decided.
+and a `str` have no default (OC10). OC11–OC14 were written on 2026-12-16 to
+close gaps, and were confirmed the same day. The rest of the page is
+the check for rules that are already decided.
 
 | # | Choice | Status |
 |---|--------|--------|
 | OC1 | **Assignment order.** Evaluate the right-hand side, then drop the old value, then store. If the right-hand side moved the left-hand place, that place is not dropped again. | decided 2026-12-13 |
 | OC2 | **Drop order.** Locals of a scope end in reverse declaration order. After `Drop.drop`, the fields are dropped in declaration order. | decided 2026-12-13 |
-| OC3 | **No flag for a missing heap collection.** The proposal was that a place live on some paths and never assigned on others would use the O6 drop flag. Rejected: the declaration of an owned heap collection creates the empty collection (OC5). The flag stays for a partial move. | rejected 2026-12-13 |
 | OC4 | **A by-value pattern consumes the scrutinee** unless the scrutinee's type enforces `Copy`. A pointer pattern does not (K9). | decided 2026-12-13 |
 | OC5 | **An owned heap collection starts empty.** `let s : String;` owns `""`. A `let` of a list of `T` owns an empty list of `T`. The variable is live. An assignment drops that collection and stores the new one (OC1). The scope always drops it. | decided 2026-12-13 |
 | OC6 | **A number starts at zero of its type.** `let n : i32;` and `let n : u32;` own `0`. `let f : f32;` owns `0.0`. The variable is live. The other numeric types (`i8`, `i16`, `i64`, `isize`, `u8`, `u16`, `u64`, `usize`, `f64`) follow the same way (L8). | decided 2026-12-13 |
 | OC7 | **`char` starts as `''`, and `bool` starts as `false`.** Both variables are live. `''` occupies one byte and holds no character (S2, S4). | decided 2026-12-13 |
-| OC8 | **An enum or a vari has no default.** A use before a value is specified is a compile error. A struct that contains an enum or a vari, including through another struct, has no default either, and that use is the same error. An explicit initializer, or an assignment before the use, specifies the value. | decided 2026-12-13 |
+| OC8 | **An enum or a vari has no default.** A use before a value is specified is a compile error. A struct that contains an enum or a vari, including through another struct, has no default either, and that use is the same error. An explicit initializer, or an assignment before the use, specifies the value. No other struct has a default either (T-LetUninit): the struct case here is named because it was the one under discussion, not because other structs start with a value. | decided 2026-12-13 |
 | OC9 | **A fixed array stores one empty element per slot.** `let a : T[n];` is live and holds `n` empty values of `T` when `T` has an empty value (S5). When `T` has none, the initializer is required on that declaration. | decided 2026-12-13 |
 | OC10 | **A pointer and a `str` have no default.** A use before a value is specified is a compile error. `let p : *T;` is not `null`. `let v : str;` is not an empty view (S6). | decided 2026-12-13 |
+| OC11 | **`??` drops the payload it discards.** On `Err(x) ?? d`, `x` is dropped after `d` is evaluated and before the result is used. `None ?? d` has nothing to drop. | decided 2026-12-16, derived from O3 and the dynamics of `??` |
+| OC12 | **Assigning to a `maybe` place drops conditionally.** After the right-hand side (OC1), the old value is dropped only if the O6 flag says the place is live, then the new value is stored and the place is `live`. `if c => let t = s; endif; s = String::from("b");` is legal and frees the old `s` only on the path that did not move it. | decided 2026-12-16, derived from O2, O6 and OC1 |
+| OC13 | **A generic body is checked once, before monomorphization.** A type variable is a non-`Copy` owned type unless its bound includes `Copy`. A monomorphic copy is not checked again: replacing a variable with a concrete type only turns some moves into copies, so it cannot add an error. | decided 2026-12-16, derived from R10 and the sentence at the top of this page |
+| OC14 | **Nothing is moved out through a pointer** (O8). Reading `*>p` of a non-`Copy` type is an error, as for a field (O7). A by-value pattern on `*>p` is the same error. The `Drop` body cannot move `*>self`. The one exception is a statement that stores a value back into the same `*>p` (O9). | decided 2026-12-16, derived from O1 and O7 |
 
 ## The graph
 
@@ -44,13 +52,15 @@ straight sequence of statements. Edges are the control transfers:
   left by the one before it (EC3).
 - A `loop` has a back edge to its header. `break` leaves without the loop's
   `else`. `continue` goes to the header. The `else` runs only on the path
-  where no `when` body ran.
+  where no `when` body ran. A V11 loop has no edge out of its header: the
+  only exits are `return`, `?`, `goto` and outer `break` or `continue`.
 - `goto` is an edge to that label (EC4, K10). Locals of scopes the edge
   leaves are dropped. A `let` the edge lands on drops the previous value of
   that name, then binds the new one.
 - `return` is an edge to the function exit.
 
-`?` is a `return` edge (the dynamics rule).
+`?` is a `return` edge (the dynamics rule). `??` on `Err(x)` drops `x`
+(OC11).
 
 ## State
 
@@ -115,9 +125,20 @@ is not `Copy` (O7). The same for an array element. `p.name.clone()` and
 of `p`, kills every loan of `p` (D3). The whole value is invalid, including
 fields that are plain numbers.
 
+**Through a pointer.** `let x = *>p` is an error when the pointee is not
+`Copy` (OC14, O8). The same holds for a by-value pattern on `*>p`.
+`*>p` is not one of the places above, so nothing can be moved out of it,
+except by a statement that stores a value back into the same `*>p` before it
+ends, with no read of `*>p` in between (O9).
+Assigning to `*>p` is allowed: it drops the old pointee and stores the new
+one (OC1). A method call through a pointer (K27) with `self: T` reads
+`*>p`, so the same rule applies: it copies, or it is an error, unless the
+same statement stores the result back into `*>p` (O9).
+
 **Assignment.** Under OC1 the right-hand side runs first. That may move the
 left-hand place. Then, if the left-hand place is still `live`, its value is
-dropped. Then the new value is stored and the place is `live`. Assignment to
+dropped. If it is `maybe`, the drop is guarded by the O6 flag (OC12). Then
+the new value is stored and the place is `live`. Assignment to
 `let const`, or through `const *`, is an error (M1, M2).
 
 **Call.** The callee is trusted at its signature. A parameter of an owned

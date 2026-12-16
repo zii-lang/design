@@ -3,7 +3,7 @@ title: Grammar
 sidebar_position: 2
 ---
 
-The normative syntax of Z (ZLang). The notation, status tags and disambiguation rules are explained in the comments of the grammar itself. Differences between this grammar and the current Zaban parser are tracked in the [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/parser conformance list (Zaban repo)).
+The normative syntax of Z (ZLang). The notation, status tags and disambiguation rules are explained in the comments of the grammar itself. Differences between this grammar and the current Zaban parser are tracked in the [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/PARSER_CONFORMANCE.md).
 
 ```text
 (* =========================================================================
@@ -24,7 +24,7 @@ The normative syntax of Z (ZLang). The notation, status tags and disambiguation 
      (* proposed *)  not backed by code or docs; needs to be confirmed
 
    Divergences between this file and the parser are tracked in
-   parser conformance list (Zaban repo), which sits next to this file.
+   PARSER_CONFORMANCE.md in the Zaban repository.
 
    Design constraints that apply to the whole grammar:
      - Context-free and parseable by recursive descent with bounded lookahead.
@@ -96,7 +96,7 @@ escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
    Longest-match hazard: because `?&`, `?|`, `?!` and `!!` are single
    tokens, `x?&&y` lexes as `?&` `&`, `x?!=y` as `?!` `=`, and `!!flag` as
    one `!!` token. The parser must split these tokens where the grammar
-   expects `?` or `!` followed by another operator (parser conformance list (Zaban repo),
+   expects `?` or `!` followed by another operator (PARSER_CONFORMANCE.md in the Zaban repository,
    item L3).
 *)
 
@@ -159,8 +159,8 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
        let add = func<T>(a: T, b: T) : T { return a + b; };              *)
 
 (* Traits (Statics page, R1–R10).                                (* docs *)
-   A trait has one type parameter and no bound on it (R1, R10, decided
-   2026-12-08). `trait Add<T : Copy>` is a syntax error. An enforce may
+   A trait has one or more type parameters and no bound on them (R1, R10,
+   decided 2026-12-08; several parameters decided 2026-12-16, R17). `trait Add<T : Copy>` is a syntax error. An enforce may
    quantify its own parameters, for a blanket such as option<T>.
        trait Add<T> {
            add: func(self: T, rhs: T) : T;
@@ -171,25 +171,37 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
        trait Copy<T> {};
        enforce<T : Copy> Copy for option<T> {};                         *)
 trait_decl      ::= "trait" IDENTIFIER trait_params "{" [ trait_items ] "}"
-trait_params    ::= "<" IDENTIFIER ">"
-(* No bound_list. A bound on this parameter is not grammar, decided
-   2026-12-08 (R1, R10). *)
+trait_params    ::= "<" IDENTIFIER ( "," IDENTIFIER )* ">"
+(* No bound_list. A bound on a trait parameter is not grammar, decided
+   2026-12-08 (R1, R10). The first parameter is the type after `for`
+   (R17). *)
 trait_items     ::= ( trait_item ";" )*
 (* Zero or more. One trait may declare several methods, as Num does
    with add and mul (R1). The names in one trait are distinct. An enforce
    repeats every one of them (R2). *)
 trait_item      ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
                     [ ":" annotation ]
+                  | "type" IDENTIFIER [ ":" bound_list ]
+(* `type Item;` declares an associated type (R18, decided 2026-12-16).
+   The bound list is R22, decided 2026-12-16. *)
 
-enforce_decl    ::= "enforce" [ generic_params ] IDENTIFIER "for" annotation
+enforce_decl    ::= "enforce" [ generic_params ] IDENTIFIER [ generic_args ]
+                    "for" annotation
                     "{" [ enforce_items ] "}"
 enforce_items   ::= ( enforce_item ";" )*
 enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
                     [ ":" annotation ] block
+                  | "type" IDENTIFIER "=" annotation
+(* generic_args after the trait name are its extra parameters,
+   `enforce From<u8> for i32` (R17). `type Item = u32;` defines an
+   associated type (R18). *)
 (* The signature is repeated at the type after `for` (R2). The body is a
    block, as in function_expr, and cannot take its own generic_params.
    The generic_params on enforce are the blanket parameters (R6), as in
-   func<T : Copy>. An empty body is a marker, used by Copy. *)
+   func<T : Copy>. An empty body is a marker, used by Copy.
+   The Statics page writes prelude intrinsics as `enforce Add for i32;`
+   with no braces. That is notation, not this production: source always
+   writes the braces. *)
 
 
 (* =========================================================================
@@ -246,9 +258,11 @@ atom_type       ::= "(" annotation ")"
 (* struct, enum and vari bodies appear only in type_decl. There are no
    anonymous struct types (K6). *)
 
-type_name       ::= IDENTIFIER ( "::" IDENTIFIER )* [ generic_args ]
+type_name       ::= IDENTIFIER [ generic_args ] ( "::" IDENTIFIER [ generic_args ] )*
 (* `a::b` type paths are proposed; today the parser accepts only a bare
-   IDENTIFIER. *)
+   IDENTIFIER. `I::Item` names an associated type, and
+   `Iterator<Count>::Item` is the explicit form (R19), which is why each
+   segment may carry arguments. *)
 
 struct_type     ::= "struct" [ generic_params ] "{" [ field_list ] "}"
 field_list      ::= field ( "," field )* [ "," ]

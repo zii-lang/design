@@ -556,6 +556,28 @@ Reading list, roughly in order:
   reads freed memory. Rust's "drop check" exists for the same reason. In Z it
   is OC17.
 
+## Modules
+
+*2026-12-19*
+
+- **Signatures make cycles cheap only when modules have no effects.** A cycle
+  between modules causes three problems: inference across the cycle,
+  initialization order, and types that mention each other. Written `pub`
+  signatures remove the first. Declarations-only modules and stored-ahead
+  functions (U20, EC16) remove the second. The third is the declaration
+  fixpoint K7 already does. OCaml has the first fix and not the second,
+  which is why it forbids cycles between files.
+- **An abstract type in Z still shows its ownership.** OCaml can hide
+  everything about `'a queue`, because every value is boxed. Z stores values
+  inline and checks moves statically, so the compiler needs the hidden
+  definition's size, and the checker needs whether it is `Copy`, enforces
+  `Drop`, or holds pointers. Abstraction hides fields from users, not from
+  the compiler (U17).
+- **Public fields are safe by default in Z.** User code cannot allocate, so
+  no memory-safety invariant lives in a user struct. A public field can break
+  a library's own logic, never memory. The prelude, and later FFI code, mark
+  their fields `private` (U12, S9).
+
 ## Mechanizing the rules
 
 *2026-12-05*

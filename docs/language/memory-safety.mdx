@@ -84,8 +84,8 @@ configuration and after every step, until panic.
 | I5 Strings | Every `String` and `str` reachable from a root is well formed |
 
 **Initial configuration.** Σ holds the static arrays `ℓₛ` (EC7) and the
-module frame. That frame holds every module-level function, already stored
-(EC16), and nothing else. Function values are `Copy` and own nothing (C4,
+module frame. That frame holds every module-level function of every module, already
+stored (EC16, U20), and nothing else. Function values are `Copy` and own nothing (C4,
 C5). There are no in-flight values, no loans, and no heap locations. Every
 part of I holds.
 

@@ -27,7 +27,7 @@ review, and were confirmed the same day, as were K25–K27. Each row gives its s
 | K4 | **`or` alternatives restart from the same header.** `if a when == 1 or == 2` means `a == 1 \|\| a == 2`. Both sides must consume the same number of headers and bind the same names. | C-Or |
 | K5 | **Shadowing is allowed.** `let x = 1; let x = "a";` hides the first `x`. | T-Let |
 | K6 | **`type N = struct/enum/vari …` creates a new nominal type; any other `type N = A` is a transparent alias.** `struct`, `enum` and `vari` may only appear on the right of a `type` declaration. There are no anonymous struct types. | Declarations |
-| K7 | **Module-level functions are mutually recursive.** Every module-level `let x = func…` is visible in every other one. All other statements are checked in order. `type` declarations are visible in their whole block, including in themselves. | T-Module |
+| K7 | **Module-level functions are mutually recursive.** Every module-level `let x = func…` is visible in every other one, in every file of the module ([Modules](./modules.mdx), U3). All other statements are checked in order. `type` declarations are visible in their whole block, including in themselves. | T-Module |
 | K8 | **`.` and `[]` see through pointers.** `p.f` works when `p : *S` or `const *S`, as if it were `(*>p).f`. Method calls do the same since 2026-12-16 (K27). | P-FieldPtr |
 | K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
 | K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
@@ -43,9 +43,9 @@ review, and were confirmed the same day, as were K25–K27. Each row gives its s
 | K20 | **Variant cases.** A `vari` case is a unit name, a positional list in parentheses, or a brace list of real fields. A name in parentheses is a label. Brace fields are required by name when the value is built and when it is matched. Decided 2026-12-12. | T-VariLit, P-CtorFields |
 | K21 | **A skipped `return` does not type the block.** The block has type `never` only when control cannot fall off its end. A `goto` that can reach a label after a `never` statement makes the end reachable, so the type is the last statement's type. Decided 2026-12-12. | T-BlockDiverge |
 | K22 | **Signedness is checked after defaults.** T-Neg's requirement that the operand be signed is a check, like the range checks (L2, L6). It does not solve an integer variable. So `let a = 1; let b = -a;` defaults `a` to `u32`, and then `-a` is an error, as L5 states. `let b : i32 = -a;` still works, because T-Neg's result type is the operand's type, and unification gives `a : i32`. **decided** 2026-12-16, derived from L5. | T-Neg, inference |
-| K23 | **The module body is one function body for `goto`.** K10 and T-Goto say "the same function". At module level, the module's statements count as that function. So a module-level `goto` targets a label in its own block or an enclosing one, which is what Safety assumes. **decided** 2026-12-16, derived from K10 and the Safety page. | T-Goto |
+| K23 | **The module body is one function body for `goto`.** K10 and T-Goto say "the same function". At module level, the statements of `main.z` count as that function, the only file with top-level statements (U19, U20). So a module-level `goto` targets a label in its own block or an enclosing one, which is what Safety assumes. **decided** 2026-12-16, derived from K10 and the Safety page. | T-Goto |
 | K24 | **Half-conditions use the operator traits.** C-Half accepts ⊕ at σ when T-Eq, T-Ord or T-TraitOp (for `Eq` or `Ord`) types it. Before this, `a == b` worked for a user type that enforces `Eq`, but `when == b` did not. T-CompAssign already includes T-TraitOp. **decided** 2026-12-16, derived from R9. | C-Half, C-PassAll |
-| K25 | **Prelude trait names are reserved.** A module may not declare a trait with the name of a prelude trait (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, the operator traits). Otherwise a local `trait Show` would hide the prelude one, and `e!!` (EC6) would no longer see the user's `enforce`. Decided 2026-12-16. | WF-Trait |
+| K25 | **Prelude trait names are reserved.** A module may not declare a trait with the name of a prelude trait. U10 widens this to every prelude name (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, the operator traits). Otherwise a local `trait Show` would hide the prelude one, and `e!!` (EC6) would no longer see the user's `enforce`. Decided 2026-12-16. | WF-Trait |
 | K27 | **Methods see through one pointer, as fields do (K8).** When `p : *S` or `const *S` and `p.m` is not a field, T-Method first looks for `m` on the pointer type itself. Only when that finds nothing does it look at `S`, as if the call were `(*>p).m`. The pointer is tried first because the prelude enforces `Copy`, `Clone` and `Eq` for pointers, so `p.clone()` copies the pointer and `p.eq(q)` compares pointers. One level only, the same as K8: `* *S` does not reach `S`. Through `const *S`, a `self: *S` method is rejected (M2, P-DerefConst). A `self: S` method through a pointer copies when `S` enforces `Copy`, and is otherwise an error, because it moves out through the pointer (O8), unless the result is stored straight back into `*>p` (O9). A `null` pointer panics at the call (EC2). Decided 2026-12-16. | T-Method, T-MethodPtr |
 | K26 | **A borrowed receiver may be a temporary.** When T-Method or T-TraitOp borrows a receiver or operand that is not a place, the compiler stores it in a hidden local that lives until the end of the statement, and borrows that. So `a == make_point()`, `f().clone()` and `"hi".show()` type-check. `&>f()` written in source stays an error (K17). A borrowing result from such a call borrows the hidden local, so it cannot be used after the statement (B3). Decided 2026-12-16. | T-Method, T-TraitOp |
 
@@ -768,20 +768,20 @@ empty body. The signature is the trait signature at σ, so `self: const *T`
 in the trait is `self: const *pair` in `enforce … for pair`.
 
 ```
-Q is declared in this module
+Q is declared in this package
 ──────────────────────────────── (Orphan-Trait, R4)
 enforce … Q for σ is local
 
-the outermost constructor of σ is a type this module declares
+the outermost constructor of σ is a type this package declares
 ──────────────────────────────────────────────────────────── (Orphan-Type, R4)
 enforce … Q for σ is local
 ```
 
 The outermost constructor of `N<…>` is `N`. Of `*τ` or `const *τ` it is the
 pointer former. Of `τ[n]` it is the array former. Of a bare parameter it is
-not a type. The prelude module is the one that declares the primitive types,
-`option`, `result`, `String`, `str`, and the pointer and array formers. A
-user module does not. So `enforce<T> Copy for *T` is legal in the prelude and
+not a type. The package `std`, which holds the prelude, is the one that
+declares the primitive types, `option`, `result`, `String`, `str`, and the
+pointer and array formers. A user package does not (R4, per package). So `enforce<T> Copy for *T` is legal in the prelude and
 rejected elsewhere, and `enforce Add for i32` is rejected outside the
 prelude. `enforce Show for option<T>` is legal when `Show` is local
 (Orphan-Trait), even though `option` is not.

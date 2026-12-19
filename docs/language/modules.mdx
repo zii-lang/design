@@ -1,0 +1,172 @@
+---
+title: Modules and packages
+sidebar_position: 8.5
+---
+
+This page says how a Z program is split into files, how names cross from
+one file to another, and where a program starts. The rules are named **U**
+(units). The grammar productions they use are in [Grammar](./grammar.mdx),
+section 3.
+
+A **package** is what Zolal builds, versions and ships. A **module** is a
+directory of `.z` files inside a package. An executable package also has one
+entry file, `main.z`, and the program starts there.
+
+Status: every U rule was decided on 2026-12-19.
+
+## Packages and modules
+
+| Rule | Statement | Status |
+|------|-----------|--------|
+| U1 | **A package is the unit of building and shipping.** It is a directory tree with a Zolal manifest at its root. The package's name is the first segment of every module path inside it. The manifest names the packages it depends on. | decided 2026-12-19 |
+| U2 | **A directory is a module.** Every directory of a package that holds `.z` files is one module, and all of its `.z` files share it. The module's path is the package name followed by the directory path: `web/net/http.z` and `web/net/tcp.z` both belong to `web::net`. The package's root directory is the module `web`. A subdirectory is a separate module: `web/net/tls/` is `web::net::tls`. File names do not appear in any path. | decided 2026-12-19 |
+| U3 | **One namespace per module.** Every top-level declaration in every file of a module is visible in every file of that module, in any order. This widens K7 and K18 from one block to the whole directory. Two top-level declarations with the same name in one module are an error, even in different files. | decided 2026-12-19, derived from U2 |
+| U4 | **No cycles between packages.** The packages named by the manifests form a dependency graph. Zolal sorts it, and a cycle is an error that lists the packages on it. A package that depends on another, directly or indirectly, cannot be depended on by it. | decided 2026-12-19 |
+| U5 | **Cycles between modules of one package are allowed.** `web::net` may use `web::http`, and `web::http` may use `web::net`. The check below handles them. | decided 2026-12-19 |
+
+U4 also keeps publishing possible. If two packages depended on each other,
+neither could be released first.
+
+## Imports
+
+```z
+use std::io;              // binds io; then io::print(x)
+use std::io::print;       // binds print
+use out = std::io;        // binds out to the module std::io
+```
+
+| Rule | Statement | Status |
+|------|-----------|--------|
+| U6 | **`use` binds one name.** `use p;` binds the last segment of the path `p` to what `p` names: a module, or a `pub` type, trait or function. `use x = p;` binds `x` instead. The form mirrors `let x = e;` and `type T = A;`, so there is no `as` keyword. | decided 2026-12-19 |
+| U7 | **A path starts at a package.** The first segment of a `use` path is the current package's own name, the name of a package in the manifest, or `std`. There are no relative paths. | decided 2026-12-19, derived from U1 and U2 |
+| U8 | **A `use` is visible in its own file only.** Other files of the same module do not see it. A `use` is not exported: there is no `pub use`. | decided 2026-12-19. A file then shows every outside name it relies on. `pub use` (re-export) can be added later without breaking code |
+| U9 | **Conflicting names.** A `use` that binds a name already declared in the module (U3), or already bound by another `use` in the same file, is an error. | decided 2026-12-19, derived from U3 |
+| U10 | **The prelude is used implicitly.** Every file sees the prelude of `std` (R16) without a `use`. A module may not declare, or bind with `use`, a name the prelude already declares. This widens K25 from trait names to every prelude name. | decided 2026-12-19, derived from R16 and K25 |
+
+A path in an expression or a type, such as `io::print(x)` or `geom::Point`,
+needs no new grammar. The `::` forms already exist for `N::C`,
+`Trait::method` and `Type::from`. The checker reads the first segment and
+finds a module, a type or a trait, and each later segment names a member.
+
+## Visibility
+
+```z
+// geom/point.z, module geom
+pub type Point = struct {
+    x : f64,
+    y : f64,
+};
+
+pub type Buffer = struct {
+    private data : *u8,
+    private len  : usize,
+    cap          : usize,      // visible wherever Buffer is
+};
+
+let square = func(a: f64) : f64 { return a * a; };    // private to geom
+
+pub let dist = func(a: const *Point, b: const *Point) : f64 {
+    return sqrt(square(a.x - b.x) + square(a.y - b.y));
+};
+```
+
+| Rule | Statement | Status |
+|------|-----------|--------|
+| U11 | **Declarations are private unless `pub`.** A `type`, a `trait` or a module-level function is visible in its own module only (U3), not in its subdirectories. `pub` makes it visible to every module that can name it, in this package or another. `pub` appears only at the top level of a module file. | decided 2026-12-19 |
+| U12 | **A field is as visible as its type, unless `private`.** A `private` field can be read, written and pointed to (`&>`) only inside its module. Outside its module, a struct with a `private` field cannot be built with a struct literal, even when that field has a default. Its module provides a function that builds one. The cases and payloads of a `vari`, and the members of an `enum`, are always as visible as the type, because pattern matching needs them. | decided 2026-12-19 |
+| U13 | **An `enforce` takes no `pub`.** It holds wherever its trait and its type are both visible. Its methods can be called wherever its trait is visible. R5 is checked over the whole program, so an `enforce` cannot be hidden in one module and contradicted in another. | decided 2026-12-19, derived from R5 |
+| U14 | **A `pub` function's signature is written out.** Every parameter type, the result type and every bound of a `pub` function are annotated. A private function keeps full inference. Inference therefore never crosses a module boundary. | decided 2026-12-19 |
+
+S9 is U12 applied to the prelude. The prelude declares the fields of `str`
+and `String` as `private`, so user code cannot read or write them, and
+cannot build either type with a literal.
+
+U12 makes public fields the default because, in Z, a public field cannot
+break memory safety. User code cannot allocate memory, so the invariants that
+safety depends on live in the prelude, and later in FFI code. Those modules
+mark their fields `private`. A public field can still break a library's own
+logical invariant, and a library that has one marks that field `private`.
+
+## Signatures
+
+| Rule | Statement | Status |
+|------|-----------|--------|
+| U15 | **A module's signature is its `pub` declarations.** The signature holds each `pub` type with its definition, each `pub` trait, the type of each `pub` function (U14), and every `enforce` whose trait or type is `pub`. The compiler extracts it from the source. Other modules are checked against it, never against function bodies. | decided 2026-12-19 |
+| U16 | **An optional signature file.** A module directory may hold one `.zi` file. When it exists, it is the signature: the module exports exactly what it lists, and each listed item must match a `pub` declaration of the module. The file can make a type abstract by writing it without a body. | decided 2026-12-19 |
+| U17 | **An abstract type hides its fields from users, not from the compiler.** `pub type Queue = struct<T>;` in a `.zi` says that `Queue` is a struct with one parameter, and nothing more. Users cannot name its fields or build it with a literal. The type checker, the ownership check and the code generator still use the real definition: its size (values are stored inline), whether it is `Copy`, whether it enforces `Drop` (OC17), and whether it holds pointers (D1, F4). The kind (`struct`, `vari` or `enum`) and the parameters must match the definition. | decided 2026-12-19, derived from U16 and the ownership rules |
+| U18 | **A signature lists its `enforce` blocks without bodies.** `enforce<T> Drop for Queue<T>;` in a `.zi` states that `Queue` is dropped by user code. A reader sees from the signature whether a type is `Copy` or `Drop`. An `enforce` that defines an associated type lists that definition, because importers need it (R19). | decided 2026-12-19, derived from U13 and U17 |
+
+A signature file for the queue module:
+
+```z
+// queue/queue.zi
+pub type Queue = struct<T>;
+enforce<T> Drop for Queue<T>;
+
+pub new  : func<T>() : Queue<T>;
+pub push : func<T>(q: *Queue<T>, x: T);
+pub pop  : func<T>(q: *Queue<T>) : option<T>;
+```
+
+A function is listed with the trait-item form, `name : func(…) : B;`. A
+generic function's body must still be available to the importer, because
+monomorphization makes one copy per type (R3). Zolal ships the source of a
+package, not only its signatures.
+
+## Checking a package
+
+The compiler checks a package in two phases.
+
+1. **Collect the signatures.** It reads the top-level declarations of every
+   module, and every `.zi`. That needs parsing and name resolution, and no
+   inference, because every `pub` function is annotated (U14).
+2. **Check the bodies.** It checks each module against its own declarations
+   and the signatures of the modules it uses.
+
+Phase 1 is what makes cycles within a package (U5) work. The modules that
+use each other form strongly connected components of the module graph. Phase
+1 handles each component at once, the way K7 and K18 handle the
+declarations of one block. Phase 2 checks each module separately. Between
+packages, U4 keeps the graph acyclic, so each package can be checked after
+its dependencies.
+
+The rules on the other pages apply per module, with these extensions:
+
+| Rule | Reading with modules |
+|------|----------------------|
+| K7, K18 | The block of declarations is the whole module (U3) |
+| C2 | A body may also name a module-level function brought in by `use`, and a module-level function of another file of its module |
+| R4 (orphan) | An `enforce` must be in the package that declares the trait or the type after `for` |
+| R5 (overlap) | Checked over every package of the program, when the executable is built |
+| OC13 | A generic body is checked once, in its own module |
+
+## Where a program starts
+
+| Rule | Statement | Status |
+|------|-----------|--------|
+| U19 | **`main.z` is the entry file.** An executable package has a file `main.z` at its root. It is the only file whose top level may hold statements. They run in order, as [Dynamics](./dynamics.mdx) says for a module. A package without `main.z` is a library. | decided 2026-12-19 |
+| U20 | **Every other file holds declarations only.** The top level of any file other than `main.z` may hold only `use`, `type`, `trait`, `enforce` and `let x = func…`. A statement there, or a module-level `let` of any other value, is an error. So importing a module never runs anything, and modules have no initialization order. | decided 2026-12-19 |
+| U21 | **`main.z` is a module of its own.** It does not belong to the root module (U2), and no module can `use` it. It uses the package's modules, including the root module, by path like any other file. Its declarations are visible only inside it, so `pub` in `main.z` is an error. | decided 2026-12-19, derived from U19 and U20 |
+
+```z
+// main.z
+use geom;
+
+let a = geom::Point { x: 0.0, y: 0.0 };
+let b = geom::Point { x: 3.0, y: 4.0 };
+print(geom::dist(&>a, &>b));          // 5
+```
+
+Under U20 and EC16, every module-level function of every module is stored
+before the first statement of `main.z`. The module frame of EC11 is the
+frame of `main.z`. K23's "module body" is the body of `main.z`.
+
+## Not decided here
+
+| Question | Where it goes |
+|----------|---------------|
+| The manifest format, how dependencies are fetched, versions | Zolal's design |
+| `pub use` (re-export) | Later. U8 leaves room for it |
+| Functors and first-class modules, as in OCaml | Not planned. Traits and generics cover abstraction over types |
+| Visibility to a parent or child module only | Later. U11 has only private and `pub` |
+| Tests and test-only modules | Zolal's design |

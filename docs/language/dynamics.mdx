@@ -429,8 +429,10 @@ or on that `String` (EC5). A program that returns with `?` and aborts with
 
 ## Modules
 
-A module runs its statements in order. Every module-level `let x = func…` is
-allocated and stored before the first statement (K7, EC16 in
+A program runs the statements of its entry file, `main.z`, in order. Every
+other file holds only declarations ([Modules](./modules.mdx), U19, U20), so
+importing a module runs nothing. Every module-level `let x = func…`, in every
+module, is allocated and stored before the first statement (K7, EC16 in
 [Dynamics of ownership](./ownership-dynamics.mdx)). A `func` captures nothing
 (C1), so its value does not depend on anything the program computes. When
 the `let` is reached, it stores the same function again. A call to a

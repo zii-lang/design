@@ -55,10 +55,13 @@ keyword ::= "null" | "true" | "false"
           | "if" | "endif" | "loop" | "endloop"
           | "when" | "all" | "else" | "and" | "or" | "is"
           | "break" | "continue" | "goto" | "label"
+          | "use" | "pub" | "private"
 (* `trait`, `enforce`, `for` and `self` are the trait syntax (Statics page,
    R1–R2 and R8, decided 2026-12-07). `for` is only the token in
    `enforce Name for Type`. Loops are `loop`, so `for` is not a loop keyword.
-   `self` is the receiver parameter, not a `let` name. *)
+   `self` is the receiver parameter, not a `let` name.
+   `use`, `pub` and `private` are the module syntax (Modules page, U6, U11
+   and U12, decided 2026-12-19).                                 (* docs *) *)
 
 NUMERIC         ::= decimal | hex | octal | binary | float
 decimal         ::= digit ( digit )*
@@ -109,6 +112,10 @@ escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
    ========================================================================= *)
 
 module          ::= ( statement )* EOF
+(* One file. A module is a directory of these files (Modules page, U2).
+   Only `main.z` may hold statements at its top level. Every other file
+   holds only `use`, `type`, `trait`, `enforce` and `let x = func…`
+   (U19, U20). That is a static check, not grammar.             (* docs *) *)
 
 statement       ::= declaration ";"
                   | block
@@ -135,7 +142,15 @@ return_stmt     ::= "return" [ expression ] ";"
    3. Declarations
    ========================================================================= *)
 
-declaration     ::= let_decl | type_decl | trait_decl | enforce_decl
+declaration     ::= [ "pub" ] ( let_decl | type_decl | trait_decl )
+                  | enforce_decl
+                  | use_decl
+(* `pub` is allowed only at the top level of a module file, and not in
+   `main.z` (U11, U21). An enforce takes no `pub` (U13).        (* docs *) *)
+
+use_decl        ::= "use" [ IDENTIFIER "=" ] IDENTIFIER ( "::" IDENTIFIER )*
+(* `use std::io;` binds `io`. `use out = std::io;` binds `out` (U6). The
+   first segment is a package name (U7).                        (* docs *) *)
 
 let_decl        ::= "let" [ "const" ] IDENTIFIER [ ":" annotation ] [ "=" expression ]
 (* Variables are mutable by default. `let const` makes the variable read-only,
@@ -204,6 +219,26 @@ enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
    writes the braces. *)
 
 
+(* Signature files (Modules page, U16–U18, decided 2026-12-19).  (* docs *)
+   A module directory may hold one `.zi` file. It lists what the module
+   exports, with no bodies.                                             *)
+signature_file  ::= ( sig_item ";" )* EOF
+sig_item        ::= use_decl
+                  | "pub" "type" IDENTIFIER [ "=" sig_type_body ]
+                  | "pub" trait_decl
+                  | "pub" IDENTIFIER ":" "func" [ generic_params ]
+                    "(" [ param_list ] ")" [ ":" annotation ]
+                  | "enforce" [ generic_params ] IDENTIFIER [ generic_args ]
+                    "for" annotation [ "{" ( "type" IDENTIFIER "=" annotation ";" )* "}" ]
+sig_type_body   ::= type_body
+                  | "struct" [ generic_params ]
+                  | "vari" [ generic_params ]
+                  | "enum"
+(* A body-less `struct<T>`, `vari<T>` or `enum` is an abstract type: users
+   cannot see its fields, cases or members (U17). An enforce is listed
+   without method bodies, with any associated type it defines (U18). *)
+
+
 (* =========================================================================
    4. Generics                                                    (* docs *)
    ========================================================================= *)
@@ -266,7 +301,9 @@ type_name       ::= IDENTIFIER [ generic_args ] ( "::" IDENTIFIER [ generic_args
 
 struct_type     ::= "struct" [ generic_params ] "{" [ field_list ] "}"
 field_list      ::= field ( "," field )* [ "," ]
-field           ::= IDENTIFIER ":" annotation [ "=" expression ]
+field           ::= [ "private" ] IDENTIFIER ":" annotation [ "=" expression ]
+(* A field is as visible as its type; `private` keeps it inside the
+   module (U12, decided 2026-12-19).                            (* docs *) *)
 (* The "=" initializer gives a default value for the field. An omitted field
    in a literal uses only this default. S3, L8, S4, and L9 do not fill it.
    An enum or vari field has no implicit default (OC8). *)

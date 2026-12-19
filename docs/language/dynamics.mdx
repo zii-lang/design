@@ -430,9 +430,11 @@ or on that `String` (EC5). A program that returns with `?` and aborts with
 ## Modules
 
 A module runs its statements in order. Every module-level `let x = func…` is
-allocated, with no value yet, before the first statement (K7). The `let`
-stores the closure when it is reached. A call that loads the location before
-that store is panic. A module-level `let` of a heap collection, a number, a
+allocated and stored before the first statement (K7, EC16 in
+[Dynamics of ownership](./ownership-dynamics.mdx)). A `func` captures nothing
+(C1), so its value does not depend on anything the program computes. When
+the `let` is reached, it stores the same function again. A call to a
+module-level function therefore never loads an empty location. A module-level `let` of a heap collection, a number, a
 `char`, a `bool`, or an array whose element has an empty value, with no
 initializer, stores its starting value when that statement is reached
 (S3, L8, S4, L9, S5), the same as a local. `type`, `trait` and `enforce` have no runtime step.

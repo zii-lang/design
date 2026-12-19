@@ -1123,4 +1123,5 @@ them:
 | Prelude `Show` function text | Types decided 2026-12-14: every integer width, `bool`, `char`, `String`, and `str`. The text each `show` returns is in [Statics](./statics.mdx). The function source is written with the prelude. `f32`, `f64`, and pointers are not in this set |
 | Variadic parameters `..` | FFI design |
 | Constant expressions in array sizes | Later |
+| Monomorphization that does not finish: two module-level generic functions calling each other at growing types (K7) | A depth limit or a check that rejects the cycle. Compile time only (Lemma M in [Safety](./safety.mdx)) |
 

@@ -1,0 +1,299 @@
+---
+title: Memory safety (layer 4)
+sidebar_position: 7.6
+---
+
+This page proves the theorem stated in
+[Dynamics of ownership](./ownership-dynamics.mdx): a program that passes the
+typing rules and the [ownership check](./ownership.mdx) never gets stuck in
+the layer-4 evaluation. Like [Safety](./safety.mdx), it is a written argument,
+not a machine-checked proof. The cases below are what a Lean model would
+check.
+
+## Rules this proof needed
+
+Writing the proof found programs that the check accepted and that reach a
+stuck state or leak. The proof assumes every fix below. All of
+them were decided on 2026-12-19.
+
+| Rule | The program it rejects | Where |
+|------|------------------------|-------|
+| F4 | A pointer stored inside an argument lets the callee modify an owner that the caller still holds a view of. A pointer read out through a `const *S` is not recorded as a loan of the owner it points to | [Statics](./statics.mdx) |
+| O10 | `*>p = f(*>p)?`: the `?` leaves the function between the move and the store, and the caller's owner is left empty | [Statics](./statics.mdx) |
+| OC17 | A value whose type enforces `Drop` is dropped after the owner its pointer field points to, and its `drop` body reads that owner | [Ownership](./ownership.mdx) |
+| OC18 | `p.f = consume(p)`: the right side moves `p`, and the store then writes into a moved value | [Ownership](./ownership.mdx) |
+| EC16 | A module-level function is called, through another function, before its `let` runs. At layer 4 that load is stuck | [Dynamics of ownership](./ownership-dynamics.mdx) |
+| EC17 | `f(String::from("a"), g()?)`: the `?` leaves before the first argument is moved into the call, and that `String` is never dropped (a leak, not a stuck state) | [Dynamics of ownership](./ownership-dynamics.mdx) |
+
+## Statement
+
+**Theorem (memory safety).** Take a module that the layer 1–3 rules accept
+and the ownership check accepts, and whose monomorphization finishes. Its
+layer-4 evaluation diverges, ends in panic, or finishes, and it never gets
+stuck. In particular:
+
+1. no read of a place that holds `○`;
+2. no read or write through a pointer to a freed location, and a non-`null`
+   pointer that is dereferenced reaches a value of its pointee type;
+3. no location is freed twice;
+4. if the module finishes without panic, every heap location it allocated
+   has been freed. This point is **proposed** as a promise of the language.
+   The proof shows that it holds for the current rules.
+
+By Lemma M in [Safety](./safety.mdx), the program after monomorphization
+type-checks at layers 1–2. The layer 1–2 soundness theorem then covers every
+step that does not involve ownership. The argument here covers the rest.
+
+## Definitions
+
+**Configuration.** A store Σ (EC8), a stack of scope frames (EC11), and the
+values the current statement has computed but not yet stored. Those values
+are the **in-flight** values: an evaluated argument before the call, the
+right side of an assignment before the store, a temporary (EC13), a header
+(OC16). With each configuration goes the checker's state at that program
+point: an occupancy for each tracked place, and a loan set for each
+borrowing value ([Ownership](./ownership.mdx), "State").
+
+**Owning path.** A path from a location through struct fields, array
+elements and vari payloads, and through the `data` field of a `String`
+(EC15). No other pointer and no `str` is on an owning path. A **root** is a
+location in a frame on the stack, or an in-flight value.
+
+**Valid pointer.** A pointer value is valid in Σ when it is `null`, or it
+points into a static `ℓₛ` (EC7), or it is `ptr(π)` where `root(π)` is not
+`†`, and Σ(π) is a value of the pointee type with no `○` slot.
+
+**Well-formed string.** A `String` value is
+`struct(data = null, len = 0, cap = 0)`, or its `data` is `ptr(h[0])` where
+h is a heap location that is not `†` and holds `cap` bytes, with
+`len ≤ cap`. A `str` value has `data = null` and `len = 0`, or its `data`
+is `ptr(ℓ[i])` with `i + len` at most the length of the array at ℓ. S9 is
+what keeps user code from writing these fields.
+
+## The invariant
+
+The proof shows that the invariant **I** holds in the initial
+configuration and after every step, until panic.
+
+| Part | Statement |
+|------|-----------|
+| I1 Agreement | For each tracked place p: `live` means Σ(p) is a value with no `○` slot except slots OC16 tracks as `moved`. `uninit` means Σ(p) = `○`. `moved` means Σ(p) = `○`, or p's type is `Copy` (a move in a generic body that became a copy after monomorphization, OC13). `maybe` means either one (EC10) |
+| I2 Types | Every value present in Σ, and every in-flight value, has the static type of its place or expression (layer 1–2 preservation, with Lemma M) |
+| I3 Loans | Every pointer inside the value of a `live` place, or inside an in-flight value, is valid whenever the checker holds every loan it records as valid. Here "inside" includes pointers reached through other pointers, as F4 records them |
+| I4 Ownership | Every location that is not `†` and not static is reached by **exactly one** owning path from exactly one root. No owning path from a root reaches a `†` location |
+| I5 Strings | Every `String` and `str` reachable from a root is well formed |
+
+**Initial configuration.** Σ holds the static arrays `ℓₛ` (EC7) and the
+module frame. That frame holds every module-level function, already stored
+(EC16), and nothing else. Function values are `Copy` and own nothing (C4,
+C5). There are no in-flight values, no loans, and no heap locations. Every
+part of I holds.
+
+## Progress
+
+Layer 1–2 progress covers every step whose premises are about types. With
+I2, canonical forms still give each value its shape. Layer 4 adds five
+places where evaluation could be stuck (EC8). Each one is ruled out by I:
+
+| Possible stuck state | Why it cannot happen |
+|----------------------|----------------------|
+| E4-Copy or E4-Move reads a place that holds `○` | A read is a use. The checker requires the place to be `live` (O2, O6), so I1 gives a value. A read through `*>p`, `p.f` or `p[i]` also requires p's loans to be valid (B4), so by I3 the target holds a value. A header slot that is `moved` or `maybe` cannot be bound (OC16) |
+| A dereference reaches a `†` location | The pointer was read from a place whose loans the checker requires to be valid (B4). By I3 it is valid, so its root is not `†`. A pointer into `ℓₛ` is never `†` |
+| A store writes into a slot of a value that holds `○` | An assignment to a field or element requires the whole base to be `live` after the right side has run (OC15, OC18). So the base holds a value by I1 |
+| D-String frees a `†` buffer | A drop that reaches D-String runs on a place that holds a value (D-Empty catches the rest). By I5 its buffer is not `†` |
+| An intrinsic reads bytes past a buffer | By I5, `len` bytes from `data` lie inside a live array |
+
+## Preservation
+
+Each kind of step keeps I. The checker's state moves along the same edge,
+following [Ownership](./ownership.mdx). Steps that only compute on values,
+such as arithmetic and comparisons, change no place and no loan. They keep
+I, by layer 1–2 preservation for I2.
+
+### Reads and borrows
+
+- **Copy (E4-Copy).** Σ does not change. The copy is a new in-flight value.
+  If it contains pointers, it records the same loans (D1), so I3 holds for
+  it. A `Copy` type owns no heap location (R6, and `String` is not `Copy`),
+  so no owning path is duplicated, and I4 holds.
+- **Move (E4-Move).** The place becomes `○`, and the checker marks it
+  `moved` (I1). Its value becomes in-flight, so every owning path that ran
+  through the place now runs through the in-flight value, and I4 holds. The
+  checker kills every loan of that owner (O5). The pointers that pointed
+  into the old place now point at `○`, but their loans are dead, so I3 says
+  nothing about them. A move through `*>p` (O9) leaves `*>p` holding `○`
+  until the store that ends the statement. O10 keeps every abrupt outcome
+  out of that span, and panic ends the process (EC5). So no other code
+  sees the empty place.
+- **Borrow (`&>e`, `const &>e`).** The pointer is `ptr(π)` where π lies
+  inside an owner o. The checker requires o to be `live`, or requires the
+  pointer that reached π to have valid loans. By I1 or I3, Σ(π) is a value
+  of the place's type with no `○` slot. So the new pointer is valid, and it
+  records a loan of o (I3).
+
+### Assignment (E4-Assign)
+
+The right side runs first (OC1). That may move the left place, or kill
+loans. Then the drop step runs, then the store.
+
+- **Drop of the old value.** The place is `live` or `maybe`. In the first
+  case it holds a value (I1), and in the second it may hold `○`, which
+  D-Empty skips (OC12). The drop frees only locations owned through this
+  place. By I4 no other root owns them.
+- **Store.** The new value has the place's type (T-Assign, I2). Its owning
+  paths move from in-flight to the place (I4). The checker marks the place
+  `live` (I1).
+- **Loans.** An assignment is a modification of the owner o of the place.
+  The checker kills every loan of o except the pointer q used for the
+  write, if there is one (B2). q still points at the same place, which
+  still holds a value of q's pointee type, so q stays valid. Every other
+  pointer into o may now point at a freed buffer, or at a slot of a vari
+  case that no longer exists. Their loans are dead, so I3 says nothing
+  about them.
+
+### Drop
+
+D-Copy, D-Parts and D-String free only what the dropped place owns. By I4
+nothing else owns it, so no location is freed twice (point 3). I4 holds
+after the drop: each freed location had one owning path, and that path
+ended with the drop. D-String needs I5 to know that the buffer is not `†`.
+
+D-User calls `drop` with `ptr(π)`, while π still holds a value (R7). That
+pointer is valid. The body is an ordinary checked function, and the call
+case below covers it. The body reads the fields of `*>self`, and those
+fields can hold pointers. OC17 makes the drop a use of every loan the value
+holds, so the checker has already required those loans to be valid at that
+point. That is what rejects a value dropped after the owner its pointer
+field points to. The body cannot move a field out (O7, O8), so the field
+drops that follow find every field holding a value, or holding `○` where an
+assignment in the body replaced it and its old value was already dropped.
+
+### Calls
+
+The call evaluates the callee, which is `Copy` (C5), and then the
+arguments. E4-AppFull moves or copies each one into a new parameter
+location. The parameter frame becomes a new root. The owning paths of the
+moved arguments move from in-flight to that frame (I4).
+
+The callee's body was checked once, against its own parameters (OC13). At
+entry, the checker assumes that every pointer parameter is valid and holds
+no other loan of the caller's places. That assumption is the frame
+condition. It holds for three reasons:
+
+- **The callee reaches the caller's memory only through its arguments.** A
+  `func` captures nothing (C1). Module-level functions own nothing (C4).
+  Other module-level variables are not visible in a body (C2). So every
+  pointer the callee can follow came in through an argument.
+- **Every owner the callee may modify was already counted at the call.** F4
+  counts as modified every owner that a `mut` loan in an argument names,
+  including the loans reached through pointers inside the argument (M7
+  allows writes through those). The caller's checker has therefore killed
+  every other loan of those owners at the call (B2). A view that the caller
+  still holds cannot point into a buffer that the callee frees.
+- **The callee cannot take an owned value away from the caller.** Nothing
+  is moved out through a pointer (O8). A move that O9 allows is put back by
+  the same statement, and O10 keeps any exit out of that span. So every
+  owner the caller holds through a pointer argument still holds a value of
+  its type when the call returns (I1).
+
+When the body ends in `val(v)` or `ret(v)`, v has the result type (I2), and
+it was moved out of its place before the frames exit (EC11). If v is a
+borrowing value, F2 says its loans come from the borrowing parameters or
+from static data. F1 and F4 record v in the caller as holding every loan of
+every owner those parameters reach. So a later modification of any of them
+in the caller kills v (I3).
+
+A stored partial application holds only `Copy` arguments (C7). Using them
+copies them (E4-AppFull), so calling it twice neither moves nor frees
+anything twice.
+
+### Scope exit (E4-Exit)
+
+The frame's locations are dropped in reverse order of allocation, then
+freed (EC11). The checker kills every loan of those places on the same edge
+(B3).
+
+- A returned or yielded value was moved out first, so the drops cannot
+  reach it. F2 says it holds no loan of these places.
+- A value that holds a pointer to a place in the same frame is dropped
+  before that place when it was declared later. When it was declared
+  earlier, it is dropped after that place, and its pointer is then dead. If
+  its type enforces `Drop`, OC17 has already rejected the program, because
+  the drop would use a dead loan. If it does not, the drop does not read
+  the pointer.
+- A drop frees only what this frame owns (I4). After the frame is freed, no
+  root owns a `†` location, so the second half of I4 holds.
+
+The same argument covers the `let` that a backward `goto` reaches again
+(E4-LetAgain). It drops and frees the location from the previous run, and
+the checker kills that location's loans on the `goto` edge.
+
+**Early exit inside a statement.** `?`, or a `return` inside an `if`
+expression, can leave in the middle of a statement, while in-flight values
+exist. EC17 drops them on that edge, in reverse order of creation, before
+the frames exit. So no in-flight value loses its root without a drop.
+
+### Patterns and headers
+
+A place subject is matched in place, and nothing moves while the pattern
+tests (OC4, EC14). When it matches and binds a non-`Copy` part by value,
+that slot becomes `○`, and its value goes to the binding's location. That
+location is a root in the clause's frame (I4). The checker marks the slot
+`moved` (OC16). Every slot still read by a later clause holds a value (I1),
+and the discriminant stays in place. When the `if` ends, the rest of the
+subject is dropped. D-Empty skips the moved slots, and nothing is dropped
+twice. A pointer pattern takes a pointer into the subject. The subject is
+`live`, so that pointer is valid (I3).
+
+### The heap
+
+- **`String::from`** allocates a fresh heap location h. Nothing pointed to
+  h before, so h has exactly one owning path, through the new `String`
+  (I4). That `String` is well formed, with `len = cap` (I5).
+- **Growing a `String`** takes `*String`. The call is a modification of the
+  `String`'s owner (M5, B2), so every view into the old buffer is already
+  dead when the intrinsic frees the old buffer. The new buffer is fresh,
+  with `len ≤ cap` (I5).
+- **Dropping a `String`** is D-String, covered under Drop.
+
+### Generic code (OC13)
+
+The ownership check runs once, on the generic body, and treats each type
+variable as a non-`Copy` owned type. In a monomorphic copy, some of those
+moves are copies, because the type enforces `Copy`. The place then keeps
+its value where the checker says `moved`. I1 allows that case. The checker
+never reads a `moved` place again, and a later drop of it is D-Copy, which
+frees nothing. A type variable may stand for a type that enforces `Drop`.
+OC17 therefore treats the drop of a value whose type contains a type
+variable as a use of its loans.
+
+## No leak (point 4)
+
+By I4, every heap location that is not `†` has exactly one owning path
+from a root. Each step keeps "exactly one", and not only "at most one".
+Every step that discards an in-flight value drops it first:
+
+| Where a value is discarded | The drop |
+|----------------------------|----------|
+| An expression statement's result | EC13 |
+| `let _ = e;` | V10, O3 |
+| The old value of an assignment | OC1 |
+| The `Err` payload of `??` | OC11 |
+| The rest of a consumed pattern subject | OC4, EC13 |
+| In-flight values on an early exit | EC17 |
+| The locals of a scope | EC11 |
+
+When the module finishes, the module frame exits (EC11). No frame and no
+in-flight value is left, so there is no root. By I4 no heap location that
+is not `†` remains. Panic ends the process without these drops (EC5). The
+operating system then reclaims the memory, and point 4 does not cover that
+case.
+
+## What this does not cover
+
+| Not covered | Why |
+|-------------|-----|
+| The prelude intrinsics' code | `String::from`, the growth operations, the byte reads, and `Show` are trusted to do what EC15 and I5 say |
+| FFI and user allocation | Not designed. EC15 then needs owner types that hold a raw pointer |
+| Concurrency | Z has no threads yet. I4 is a statement about one evaluation |
+| A machine-checked proof | A Lean model of a small core belongs in its own repository |

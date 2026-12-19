@@ -541,6 +541,20 @@ Reading list, roughly in order:
   a new case to a vari changes which payload slots exist. A pointer taken
   into the old payload then points at a slot of another type, even though
   nothing was freed. That is why B2 kills loans on every modification.
+- **No captures is what makes the call case of the proof short.** The
+  callee can reach the caller's memory only through its arguments, because a
+  `func` sees no outside locals and module-level variables are hidden (C1,
+  C2). So the caller can account for everything a call might do by looking
+  at the arguments' loans (F4), with no analysis of the body.
+- **"Exactly one owner" proves no leaks, and "at most one" does not.** At
+  most one owner is enough to rule out a double free. Freeing everything at
+  the end needs every step that discards a value to drop it first, so that
+  the count never falls from one to zero without a drop. The proof lists
+  those steps (EC13, OC1, OC11, EC17).
+- **A drop that runs code is a read.** A `drop` body can follow a pointer
+  field, so dropping a value that runs `Drop` after the owner it points to
+  reads freed memory. Rust's "drop check" exists for the same reason. In Z it
+  is OC17.
 
 ## Mechanizing the rules
 

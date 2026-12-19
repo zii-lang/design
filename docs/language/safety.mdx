@@ -1,16 +1,18 @@
 ---
-title: Safety (layers 1–2)
+title: Safety (layers 1–3)
 sidebar_position: 6
 ---
 
 This page is the argument that a well-typed program does not get stuck. It
 uses the typing rules and the [Dynamics](./dynamics.mdx). It is not a
 machine-checked proof. Memory safety is not part of it: moves, borrows and
-`Drop` are layer 4.
+`Drop` are layer 4, and their proof is [Memory safety](./memory-safety.mdx).
 
 The program this argument talks about is the one after monomorphization.
 Trait search is already finished, and each call is an ordinary call (R3, R5).
-Type arguments are already erased.
+Type arguments are already erased. The section
+[Layer 3: monomorphization keeps types](#layer-3-monomorphization-keeps-types)
+shows that a program typed with traits becomes such a program.
 
 ## Theorem
 
@@ -93,7 +95,7 @@ that panic is what keeps the configuration from being stuck (EC2):
 |-----------|---------------------|
 | Integer `+`, `-`, `*`, `/`, `%`, `++`, `--` cannot represent the result. (`<<` discards the bits shifted out and does not panic for that, EC2.) `/` or `%` by zero. A shift count outside the bit width | panic |
 | Index outside the array, `*>` of `null`, a pointer pattern on `null` | panic |
-| Load of an empty location, including a module-level function called before its `let` | panic. A `let` of a heap collection, a number, a `char`, a `bool`, or an array of empty values is not an empty location (S3, L8, S4, L9, S5). The ownership checker rejects a read of a location that is still empty, including an enum, a vari, a struct that contains either, a pointer, or a `str` (OC8, OC10) |
+| Load of an empty location. A module-level function is stored before the first statement (EC16), so a call to one is never this case | panic. A `let` of a heap collection, a number, a `char`, a `bool`, or an array of empty values is not an empty location (S3, L8, S4, L9, S5). The ownership checker rejects a read of a location that is still empty, including an enum, a vari, a struct that contains either, a pointer, or a `str` (OC8, OC10) |
 | `!!` on `None` or `Err` | panic. `Err(x)!!` prints `x` through `Show` (EC6) |
 | A float operation | always yields a float. No panic |
 
@@ -170,11 +172,71 @@ let f = func() : str {
 this is a type error. A `never` statement that nothing jumps past still makes
 the rest a warning, and the block stays `never`.
 
+## Layer 3: monomorphization keeps types
+
+The theorem above is about a program with no traits left in it. This section
+shows that a program the layer 1–3 rules accept turns into one, and that the
+types survive.
+
+**Lemma M (monomorphization).** Suppose a module type-checks under the
+layer 1–3 rules, and monomorphization finishes. Then the program it produces
+type-checks under the layer 1–2 rules. Every expression keeps its type, with
+each type variable replaced by the type that T-Inst chose and each
+associated type `σ::A` replaced by its definition.
+
+Monomorphization replaces each use of a generic function, struct, vari or
+`enforce` by a copy at the types that T-Inst chose (R3). It replaces each
+method call and trait operator by a call to the one `enforce` body that
+T-Sat selected, or by the intrinsic operator rule (R9). An associated type
+becomes the type its `enforce` defines (R18, R19).
+
+The proof rests on two lemmas.
+
+**Type substitution.** If `Γ, ᾱ, (α : Q for each fact in C) ⊢ e : τ`, and σ̄
+are monotypes with `Γ; Ψ ⊢ σᵢ : Q` for every fact `Q αᵢ` in C, then
+`Γ[σ̄/ᾱ] ⊢ e[σ̄/ᾱ] : τ[σ̄/ᾱ]`. The proof is by induction on the typing
+derivation. Every rule that does not mention a trait commutes with
+substitution, because its premises are equations between types, and
+substitution keeps an equation true. The cases that mention a trait:
+
+| Rule | After substitution |
+|------|--------------------|
+| T-Bound: `α : Q` was used | `σ : Q` holds. It is a premise of T-Inst, which chose σ |
+| T-Method, T-TraitOp on a value of type α | the receiver now has type σ. T-Sat finds an `enforce` of Q for σ, and the premise "θ is the only such substitution" together with R5 makes it the only one. That body was checked against the trait signature at its `for` type (WF-Enforce), so the call has the type the signature gave at α, now at σ |
+| A copy of a value of type α, which R10 allows only with `α : Copy` | the bound `α : Copy` became `σ : Copy`. So the monomorphic copy is a copy of a `Copy` type, and the layer-4 rules copy it (EC9) |
+| An associated type `α::A` | becomes `σ::A`, then the type the selected `enforce` defines (R19). Two occurrences of `α::A` become the same type, because the `enforce` is unique (R5) |
+| WF-ArgBounds on `N<α>` | `N<σ>` is well formed, because σ satisfies the bounds by T-Inst |
+
+**Resolution.** A method call `t.m(a)` whose receiver has a concrete type τ
+becomes `Q_τ_m(t, a)`, the function that the selected `enforce` defines for
+`m`. WF-Enforce checked that function at the trait signature with `self`
+replaced by τ. So the call has the same type as the method call. A call
+through a pointer (K27) evaluates the place first, and that does not change
+the type. An intrinsic operator (`enforce Add for i32;`) becomes the
+layer 1–2 operator rule for that type, which has the type R9 gives.
+
+**Proof of Lemma M.** Every generic body is instantiated only at σ̄ that
+T-Inst accepted, so type substitution applies to each copy. After that,
+every remaining method call has a concrete receiver, and resolution applies.
+No rule that mentions a trait is left, so the result is a layer 1–2
+derivation.
+
+The lemma says nothing about whether monomorphization finishes. Recursive
+uses of a function inside its own body stay at the same type (no
+polymorphic recursion, T-LetGen). But two module-level generic functions
+can call each other at growing types (K7), and then instantiation does not
+finish. That is a compile-time failure, not a run-time one. The gaps table
+in [Typing rules](./typing-rules.mdx) records it.
+
+**Corollary.** A module that the layer 1–3 rules accept, and whose
+monomorphization finishes, satisfies the soundness theorem above.
+
 ## What this does not claim
 
 | Not claimed | Why |
 |-------------|-----|
-| Memory safety | Layer 4. These rules copy values and do not run `Drop`. A panic ends the process (EC5). The layer-4 theorem is stated in [Dynamics of ownership](./ownership-dynamics.mdx). Its proof is not written yet. |
+| Memory safety | Layer 4. These rules copy values and do not run `Drop`. A panic ends the process (EC5). The layer-4 proof is [Memory safety](./memory-safety.mdx). |
+| That monomorphization finishes | A compile-time property. See Lemma M |
 | Termination | A `loop` or a recursive call may diverge. That is not a stuck state. |
 | Determinism of every float | EC1 picks the next subexpression. Two IEEE results are not compared here. |
 | A proof assistant script | The cases above are the argument. A Lean model of a small core can be checked against them later. |

@@ -23,7 +23,9 @@ and a struct that contains either have no default (OC8). A fixed array stores
 one empty value per element when the element type has one (OC9). A pointer
 and a `str` have no default (OC10). OC11–OC14 were written on 2026-12-16 to
 close gaps, and were confirmed the same day. OC15 and OC16 were written on
-2026-12-19 for the [run-time rules](./ownership-dynamics.mdx) and were confirmed the same day. The rest of the page is
+2026-12-19 for the [run-time rules](./ownership-dynamics.mdx) and were confirmed the same day.
+OC17 and OC18 were written the same day for the
+[memory-safety proof](./memory-safety.mdx). Both were decided then. The rest of the page is
 the check for rules that are already decided.
 
 | # | Choice | Status |
@@ -43,6 +45,8 @@ the check for rules that are already decided.
 | OC14 | **Nothing is moved out through a pointer** (O8). Reading `*>p` of a non-`Copy` type is an error, as for a field (O7). A by-value pattern on `*>p` is the same error. The `Drop` body cannot move `*>self`. The one exception is a statement that stores a value back into the same `*>p` (O9). | decided 2026-12-16, derived from O1 and O7 |
 | OC15 | **A field or element is assigned only inside a live value.** `p.f = e` and `a[i] = e` require the whole of `p` or `a` to be `live`. A struct that is `uninit` gets its value from one assignment to the whole place. Otherwise the struct would hold some fields and not others, and the drop at the end of the scope could not tell which fields to drop. | decided 2026-12-19, derived from O2 and the drop in [Dynamics of ownership](./ownership-dynamics.mdx) |
 | OC16 | **A header is a place with slots.** The headers of an `if` or `loop`, and the subject of `is`, are tracked as places: the place itself when the subject is a place (OC4), and otherwise a temporary. A by-value binding moves its slot, and that slot becomes `moved` on the edges that leave the clause, including the failure edge after a failed `and` (EC14). A later clause that binds a `moved` or `maybe` slot by value is an error. Testing a discriminant or a literal is not a use of the payload. | decided 2026-12-19, derived from OC4 and EC14 |
+| OC17 | **Dropping a value that runs `Drop` uses its loans.** When a value's type, or the type of anything it owns, enforces `Drop`, its drop is a use of every loan it holds (B4). In a generic body, a type variable counts as a type that may enforce `Drop` (OC13). `let a : S; let b = …; a = S \{ p: &>b \};` with `S` enforcing `Drop` is an error: at the end of the scope `b` is dropped first (OC2), and `S`'s `drop` could then read `*>self.p`. | decided 2026-12-19, derived from R7, B3 and B4 |
+| OC18 | **OC15 is checked after the right side.** In `p.f = e` and `a[i] = e`, the base must still be `live` after `e` has run (OC1). `p.f = consume(p);` is an error, because the right side moves `p` and the store would write into a moved value. | decided 2026-12-19, derived from OC1 and OC15 |
 
 ## The graph
 
@@ -148,8 +152,10 @@ the new value is stored and the place is `live`. Assignment to
 non-`Copy` type moves the argument. A parameter of `*T` or `const *T` borrows
 the argument's owner for the call. A `*T` parameter counts as a modification
 of that owner, so other loans of it die at the call (M5, B2). A `const *T`
-parameter does not. A returned borrowing value holds every loan of every
-borrowing argument (F1, F3). An owned result is a new temporary.
+parameter does not. Under F4, an argument also stands for the loans reached
+through its pointers: every owner that a `mut` loan among them names counts
+as modified. A returned borrowing value holds every loan of every
+borrowing argument, including those (F1, F3, F4). An owned result is a new temporary.
 
 **Pattern.** Under OC4 a pattern consumes its subject only on the edge where
 it matches and binds a non-`Copy` part by value. The bindings are the new
@@ -219,4 +225,5 @@ A type that does not enforce `Drop` still drops its fields (O3, R7). A `Copy`
 value has no drop. A function value owns nothing, so it has no drop (C4).
 
 Loans of a place die when it is dropped (B3). The check rejects a loan that
-would have to be used after that point.
+would have to be used after that point. A drop that runs a `Drop` body is
+such a use (OC17).

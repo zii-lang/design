@@ -356,7 +356,7 @@ An out-of-bounds index is a run-time panic (dynamics).
 ## Functions and calls
 
 ```
-Γ′ = Γ, ᾱ, x₁ :mut A₁, …, xₙ :mut Aₙ      the xᵢ distinct      Γ′ ⊢ Aᵢ ok    Γ′ ⊢ B ok
+Γ′ = Γ↾fn, ᾱ, x₁ :mut A₁, …, xₙ :mut Aₙ      the xᵢ distinct      Γ′ ⊢ Aᵢ ok    Γ′ ⊢ B ok
 Θ; Γ′; R = B; L = ∅ ⊢ body : B
 ──────────────────────────────────────────────────────────────────────────── (T-Func)
 Γ ⊢ func<ᾱ>(x₁ : A₁, …, xₙ : Aₙ) : B body : A₁ → … → Aₙ → B
@@ -375,9 +375,10 @@ An out-of-bounds index is a run-time panic (dynamics).
   fact `α : Q` (T-Bound, T-Method, T-TraitOp). A blanket `enforce` does not
   add that fact (R10). A bound on the trait parameter itself is a syntax
   error (R1).
-- Variables from enclosing scopes are visible in the body, which is how
-  closures capture them (C1–C4). The ownership effects of capturing belong
-  to layer 4.
+- `Γ↾fn` is Γ without its term variables, except the module-level functions
+  (K7). Type variables and type, trait and `enforce` declarations stay. So a
+  body sees its parameters, its own locals and the module-level functions,
+  and nothing from an enclosing function or block (C1, C2).
 
 ```
 Γ ⊢ e₀ : τ₁ → τ₂    Γ ⊢ e₁ : τ₁                Γ ⊢ e₀ : unit → τ

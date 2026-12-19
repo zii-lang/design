@@ -174,7 +174,7 @@ the rest a warning, and the block stays `never`.
 
 | Not claimed | Why |
 |-------------|-----|
-| Memory safety | Layer 4. These rules copy values and do not run `Drop`. A panic ends the process (EC5). |
+| Memory safety | Layer 4. These rules copy values and do not run `Drop`. A panic ends the process (EC5). The layer-4 theorem is stated in [Dynamics of ownership](./ownership-dynamics.mdx). Its proof is not written yet. |
 | Termination | A `loop` or a recursive call may diverge. That is not a stuck state. |
 | Determinism of every float | EC1 picks the next subexpression. Two IEEE results are not compared here. |
 | A proof assistant script | The cases above are the argument. A Lean model of a small core can be checked against them later. |

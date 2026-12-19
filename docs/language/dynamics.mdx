@@ -9,7 +9,8 @@ accepted. A program that those rules reject has no evaluation.
 The judgment is big-step. It yields a value, an abrupt outcome, or panic, or
 the evaluation diverges and has no derivation. Layers 1–2 are covered, plus
 the calls that remain after traits are monomorphized. Trait search, the
-ownership checker, and `Drop` are not evaluated here.
+ownership checker, and `Drop` are not evaluated here. Moves, drops and frees
+are in [Dynamics of ownership](./ownership-dynamics.mdx).
 
 ## Choices made while writing these rules
 
@@ -87,7 +88,7 @@ means the whole evaluation diverges.
 
 Copying a value into a fresh location is the step used for `let`, for
 arguments, and for by-value pattern bindings. Layer 4 decides where that copy
-is a move. These rules do not insert `Drop`.
+is a move ([Dynamics of ownership](./ownership-dynamics.mdx)). These rules do not insert `Drop`.
 
 ## Loads, stores, literals
 
@@ -200,12 +201,10 @@ do the same and yield the loaded value. The place is evaluated once.
 Σ; ρ ⊢ func(x₁: A₁, …, xₙ: Aₙ): B body ⇓ val(clo(⟨x₁…xₙ⟩, body, ρc))
 ```
 
-ρc holds the variables the body uses from outside. A recursive binding (the
-name being defined, another module-level function, or a `let` of a `func`
-that mentions itself) is captured as its location, so a later store of the
-closure is visible to the call. Any other capture copies the value into a
-fresh location (C1, C2). A captured pointer is that pointer value, so writes
-through it are writes to the same place (C3).
+ρc maps the module-level functions to their locations (C2, K7). A later
+store of a module-level function is visible to the call. A body sees no
+other outside variable, so nothing is copied into ρc when the `func` is
+evaluated (C1). Partial application adds the arguments it stores (below).
 
 ```
 Σ; ρ ⊢ e₀ ⇓ val(clo(⟨x, x₂, …, xₙ⟩, body, ρc))    Σ; ρ ⊢ e₁ ⇓ val(v)
@@ -471,6 +470,6 @@ not a stuck one.
 
 | Gap | Where it goes |
 |-----|----------------|
-| Which places are live, when a copy is a move, when `Drop.drop` runs | [Ownership](./ownership.mdx). Panic ends the process and does not run `Drop` (EC5). |
+| Which places are live, when a copy is a move, when `Drop.drop` runs | The check is [Ownership](./ownership.mdx). The run-time steps are [Dynamics of ownership](./ownership-dynamics.mdx). Panic ends the process and does not run `Drop` (EC5). |
 | `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
 | Prelude `Show` function text | Types decided 2026-12-14: every integer width, `bool`, `char`, `String`, and `str`. The text is in [Statics](./statics.mdx). The function source is written with the prelude |

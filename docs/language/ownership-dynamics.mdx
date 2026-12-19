@@ -1,0 +1,340 @@
+---
+title: Dynamics of ownership (layer 4)
+sidebar_position: 7.5
+---
+
+This page says how a program that passes the [ownership check](./ownership.mdx)
+runs: where a value is moved, where it is dropped, and where memory is freed.
+It extends the layer 1–2 judgment in [Dynamics](./dynamics.mdx). Every rule
+there still holds. This page changes only the steps where a value is
+copied, plus the end of each scope.
+
+The point of these rules is the memory-safety theorem at the end of this
+page. The checker is static, so the compiled program has no run-time check
+for a use after a move or a free. These rules mark those states explicitly.
+The theorem says that a checked program never reaches one of them.
+
+## Choices made while writing these rules
+
+EC8–EC15 were written and decided on 2026-12-19. They are derived from
+O1–O9, OC1–OC14 and R7. Writing these rules also showed that the static
+rules let some unsafe programs through. The fixes are S9, C1–C7 in
+[Statics](./statics.mdx) (a `func` captures nothing), and OC15 and OC16 in
+[Ownership](./ownership.mdx). All of them were decided on 2026-12-19.
+
+| # | Choice | Status |
+|---|--------|--------|
+| EC8 | **Instrumented store.** A location, or any slot inside the value at a location, holds a value, holds `○` (no value: not assigned yet, or moved out), or is `†` (freed). Reading `○`, or reading or writing through a pointer whose location is `†`, is **stuck**, not panic. The compiled program has no check at those points, so this state stands for undefined behavior, and the theorem says that a checked program never reaches it. | decided 2026-12-19, derived from B5 (no run-time cost) |
+| EC9 | **A move empties its source.** Reading a place in value position whose static type does not enforce `Copy` loads the value and leaves `○` in that place. A `Copy` read leaves the place as it was. The static type decides which one happens, so the step is type-directed, as width already is. | decided 2026-12-19, derived from O1, O4 |
+| EC10 | **The drop flag is the store.** A drop skips a place that holds `○` and drops one that holds a value. That is O6's hidden flag. The compiler keeps a real bit only where the checker says `maybe`. Everywhere else the checker already knows which case holds (see Relation to the checker, below). | decided 2026-12-19, derived from O6, OC12 |
+| EC11 | **Scope exit.** On every edge that leaves a scope (the end of a block, `return`, `?`, `break`, `continue`, a `goto` out of the block), the scope's locations are dropped in reverse order of allocation and then freed. A function's parameters form the outermost scope of its body. A `let` that a `goto` reaches again (EC4) first drops and frees the location from its previous run. A shadowed location (K5) stays until the scope ends. A block's result value, and a returned value, are moved out before the drops. When the module's last statement finishes, the module-level locations are dropped the same way. | decided 2026-12-19, derived from O3, OC2 and the `goto` edge in [Ownership](./ownership.mdx). The module-level drop is new |
+| EC12 | **Order inside a value.** OC2 orders struct fields. Array elements are dropped from index 0 upward.  A vari drops the payloads of its active case in declaration order. | decided 2026-12-19. Arrays are new; vari follows OC2 |
+| EC13 | **Temporaries.** A value that no `let`, argument, field, return slot or block result takes is dropped at the end of its statement, in reverse order of creation. The headers of an `if`, and the subject of `is`, live until the end of the whole `if` statement, because a pointer pattern can bind into them (K9). In a `loop` they live until the end of that iteration. | decided 2026-12-19, derived from the temporaries rule in [Ownership](./ownership.mdx), which leaves the order open |
+| EC14 | **A pattern tests before it moves.** OC4 says when the subject is consumed. A by-value pattern first checks every discriminant and literal in it. Only when all of them match does it move its bindings out, left to right. A pattern that fails moves nothing. A clause whose right side of `and` fails drops the bindings already made on the left. The slots they took stay `○`. | decided 2026-12-19, derived from OC4 and "a pattern has no side effects" in [Dynamics](./dynamics.mdx) |
+| EC15 | **Only the prelude touches the heap.** Heap locations are allocated and freed only by prelude intrinsics: `String::from` (R14), the operations that grow a `String`, and `Drop` for `String` (R7). A buffer is a location holding `array(byte(b₀), …, byte(b_cap−1))`. A `String` whose `data` is not `null` is the only owner of its buffer. Growing allocates a new buffer, copies the bytes, and frees the old one. | decided 2026-12-19, derived from R7, R14, S7. No user allocation exists yet |
+
+## Store and values
+
+The judgment keeps its form from [Dynamics](./dynamics.mdx):
+
+```
+Σ; ρ ⊢ e ⇓ r ⊣ Σ′
+```
+
+The store now records the state of each location:
+
+```
+Σ(ℓ) ::= v | ○ | †
+
+v ::= … (the values of layers 1–2)
+    | ○                         a slot inside a value that a pattern moved out (EC14)
+```
+
+`○` occurs inside a value only in a header or `is` temporary (EC13, EC14).
+Nothing can be moved out of a field or element of a place (O7), so no other
+value holds `○` in a slot.
+
+There are two regions of locations. Stack locations are allocated by `let`,
+by parameters, and by the arguments a partial application stores. Heap locations are allocated only by
+EC15. `root(π)` is the location a place starts from: `root(ℓ.f[i]) = ℓ`.
+
+A scope frame `F` is the list of locations that one scope allocated, in
+order, each with its static type and with the `let` statement that made it.
+
+A function value carries the locations of the module-level functions
+(C2) and of the arguments a partial application stored. It owns none of
+them. A module-level function belongs to the module's frame. A stored
+argument is `Copy` (C7), so its location needs no drop and is freed with
+the last copy that refers to it, which a compiler realizes by storing the
+value inline.
+
+## Reading a place
+
+The layer 1–2 rule E-Var loads and keeps the value. At layer 4, a read in
+value position is a use, and the static type τ of the place decides whether
+it is a copy or a move:
+
+```
+Σ(π) = v    v ≠ ○    root(π) is not †    τ enforces Copy
+──────────────────────────────────────────────────────── (E4-Copy, O4)
+use τ Σ π = (v, Σ)
+
+Σ(π) = v    v ≠ ○    root(π) is not †    τ does not enforce Copy
+──────────────────────────────────────────────────────────────── (E4-Move, O1, EC9)
+use τ Σ π = (v, Σ[π ↦ ○])
+
+ρ(x) = ℓ    x : τ    use τ Σ ℓ = (v, Σ′)
+──────────────────────────────────────── (E4-Var)
+Σ; ρ ⊢ x ⇓ val(v) ⊣ Σ′
+```
+
+A read of `e.f`, `e[i]` or `*>e` in value position is a use of that place.
+O7 and O8 make the checker reject it unless the type is `Copy`. The one
+exception is a read of `*>p` that O9 allows, which is E4-Move. The same
+statement then stores into `*>p` again.
+
+Evaluating a place for `&>`, for an assignment's left side, or for a method
+receiver through a pointer (K27) is not a use. It does not load anything,
+so these steps leave the place unchanged.
+
+When no rule above applies, because the place holds `○` or its root is `†`,
+the evaluation is stuck (EC8). At layers 1–2, loading a location with no
+value is panic. At layer 4 it is stuck, because a checked program never does
+it and the compiled code does not test for it.
+
+```
+Σ; ρ ⊢ e ⇓ val(ptr(π))    root(π) is not †
+────────────────────────────────────────── (E4-PlaceDeref)
+Σ; ρ ⊢ *>e ▷ π
+```
+
+A `null` pointer is still panic (EC2). A pointer whose root is `†` is stuck.
+
+## Assignment
+
+```
+Σ; ρ ⊢ e₁ ▷ π ⊣ Σ₁    Σ₁; ρ ⊢ e₂ ⇓ val(v) ⊣ Σ₂    Σ₂ ⊢ drop τ π ⇓ Σ₃
+───────────────────────────────────────────────────────────────── (E4-Assign, OC1, OC12)
+Σ; ρ ⊢ e₁ = e₂ ⇓ val(unit) ⊣ Σ₃[π ↦ v]
+```
+
+τ is the static type of `e₁`. The right side runs first (OC1). If it moved
+the left place, as in `s = f(s)` or `*>p = f(*>p)` (O9), that place now holds
+`○` and the drop does nothing (D-Empty). A place that the checker marked
+`maybe` is the same case at run time (OC12). Compound assignment and `++`
+load a `Copy` value, so they drop nothing.
+
+OC15 requires the whole place to hold a value before a field or element of
+it is assigned. So `π` always lies inside a value, never inside `○`.
+
+## Drop
+
+```
+Σ ⊢ drop τ π ⇓ Σ′
+```
+
+drops the value at place π, whose static type is τ, and leaves `○` there.
+
+```
+Σ(π) = ○
+────────────────── (D-Empty, EC10)
+Σ ⊢ drop τ π ⇓ Σ
+
+τ enforces Copy
+──────────────────────────── (D-Copy, R6)
+Σ ⊢ drop τ π ⇓ Σ[π ↦ ○]
+
+Σ(π) ≠ ○    τ enforces Drop with body d
+Σ; ρ_d ⊢ d(ptr(π)) ⇓ val(unit) ⊣ Σ₁    Σ₁ ⊢ parts τ π ⇓ Σ₂
+──────────────────────────────────────────────────────── (D-User, R7)
+Σ ⊢ drop τ π ⇓ Σ₂[π ↦ ○]
+
+Σ(π) ≠ ○    τ enforces no Drop and not Copy    Σ ⊢ parts τ π ⇓ Σ₁
+────────────────────────────────────────────────────────────── (D-Parts, O3)
+Σ ⊢ drop τ π ⇓ Σ₁[π ↦ ○]
+```
+
+`d(ptr(π))` is an ordinary call. The place still holds its value during the
+call (R7). If the body panics, the process ends (EC5). `parts τ π` drops the
+owned parts of the value in the order EC12 gives:
+
+| τ | Parts |
+|---|-------|
+| struct | each field `π.f`, in declaration order (OC2) |
+| vari | each payload of the active case, `π@k` or `π@f`, in declaration order |
+| `T[n]` | `π[0]`, `π[1]`, … `π[n−1]` |
+| function value | nothing: it owns nothing (C4) |
+| `option<T>`, `result<T, E>` | the payload of `Some`, `Ok` or `Err` |
+| pointer, `str`, enum | nothing: they own nothing |
+
+`String` enforces `Drop` as an intrinsic (R7):
+
+```
+Σ(π.data) = null
+────────────────────────────── (D-String-Empty)
+Σ ⊢ drop String π ⇓ Σ[π ↦ ○]
+
+Σ(π.data) = ptr(h[0])    h is a heap location
+──────────────────────────────────────────── (D-String, EC15)
+Σ ⊢ drop String π ⇓ Σ[h ↦ †][π ↦ ○]
+```
+
+`let _ = e;` evaluates `e`, then drops the result (V10, O3). `e ?? d` on
+`Err(x)` evaluates `d` and then drops `x` (OC11). `None ?? d` drops nothing.
+
+## Scope exit
+
+```
+F = ℓ₁ : τ₁, …, ℓₖ : τₖ    (allocation order)
+Σ ⊢ drop τₖ ℓₖ ⇓ Σₖ₋₁    …    Σ₁ ⊢ drop τ₁ ℓ₁ ⇓ Σ₀
+──────────────────────────────────────────────────── (E4-Exit, OC2, EC11)
+exit F Σ = Σ₀[ℓ₁ ↦ †, …, ℓₖ ↦ †]
+```
+
+A block evaluates its statements with a new frame. On any outcome except
+panic, it then runs `exit` on that frame:
+
+- `val(v)`: v was the value of the last statement. If that statement read a
+  local, E4-Move already left `○` there. So the drops cannot reach v.
+- `ret(v)`: `return e` evaluated `e` first, so the returned value has left
+  its place too. Every enclosing block of the function exits in turn. Last,
+  the function's parameter frame exits.
+- `break`, `cont`: every block between the statement and the loop exits.
+- `goto(ℓ)`: every block that does not contain ℓ exits. The block that
+  contains ℓ keeps its frame and resumes at the label.
+
+A `let` that runs again after a backward `goto` (EC4) finds its location
+from the previous run in the frame. It drops that location and frees it, then
+allocates a new one:
+
+```
+F contains ℓ₀ : τ made by this let    Σ ⊢ drop τ ℓ₀ ⇓ Σ₁
+Σ₁[ℓ₀ ↦ †]; ρ ⊢ let x = e; ⇓ … (E-Let, with a fresh ℓ)
+──────────────────────────────────────────────────────── (E4-LetAgain, EC4, EC11)
+```
+
+Panic runs no `exit` (EC5).
+
+## Calls
+
+A call chain that supplies the last parameter in one expression,
+`f(a, b)` or `f(a)(b)`, is one call (C7). It evaluates the callee, then the
+arguments left to right (EC1), and builds no intermediate function value. A
+saturated application allocates a new location for each parameter. Then it
+uses each argument with E4-Copy or E4-Move: a `Copy` argument is copied, and
+any other argument is moved. Those locations form the parameter frame
+(EC11):
+
+```
+Σ; ρ ⊢ e₀ ⇓ val(clo(⟨x⟩, body, ρc)) ⊣ Σ₁    Σ₁; ρ ⊢ e₁ ⇓ val(v) ⊣ Σ₂
+ρc stores arguments a₁ … aⱼ for x₁ … xⱼ
+ℓ₁ … ℓⱼ, ℓ fresh    Σ₃ = Σ₂ with each ℓᵢ ↦ use τᵢ ρc(aᵢ), and ℓ ↦ v
+Σ₃; ρc[x₁ ↦ ℓ₁, …, x ↦ ℓ] ⊢ body ⇓ r ⊣ Σ₄
+───────────────────────────────────────────────────────────────── (E4-AppFull, K1, C7)
+Σ; ρ ⊢ e₀(e₁) ⇓ val(v′) ⊣ exit (ℓ₁ … ℓⱼ, ℓ) Σ₄       r is val(v′) or ret(v′)
+```
+
+In this rule `e₀` yields a stored partial application, so each `aᵢ` is
+`Copy` (C7) and `use` copies it. A call chain in one expression has no
+stored arguments: every argument is used straight into its parameter
+location.
+
+A function type is `Copy` (C5), so evaluating `e₀` copies the callee, and
+the function can be called again. Building a `func` uses nothing from the
+enclosing scope (C1), so it moves and copies nothing.
+
+## Patterns and headers
+
+A header, or the subject of `is`, that is a place is evaluated as a place
+(`▷`). It is not loaded, so nothing moves yet (OC4). Any other header or
+subject is evaluated into a temporary (EC13). A pointer pattern moves
+nothing (K9).
+
+Matching follows EC14:
+
+1. Test every discriminant and literal in the pattern. If any fails, the
+   pattern fails and nothing changes.
+2. Move each by-value binding out of its slot, left to right, into a fresh
+   location. A `Copy` binding is copied instead. A moved slot now holds `○`.
+
+A pattern that fails moves nothing, so the subject stays as it was. The
+bindings belong to the clause's scope, and they are dropped when it
+exits. A later clause that tests the same header still sees every
+discriminant, because moving a payload leaves the case tag in place. OC16
+makes it an error for a later clause to bind a slot that is already `○`
+by value. When the `if` statement ends (in a `loop`, the iteration), its header
+temporaries are dropped, and so is every place subject from which a
+binding moved a slot. That place then holds `○`. D-Empty skips the slots
+that were moved. A place subject from which nothing moved is left as it
+was.
+
+## Strings and the heap
+
+```
+Σ(π) = struct(data = ptr(ℓₛ[0]), len = n)    n > 0
+h fresh heap location    Σ′ = Σ[h ↦ array(Σ(ℓₛ[0]), …, Σ(ℓₛ[n−1]))]
+─────────────────────────────────────────────────────────────────────── (E4-StringFrom, R14, EC15)
+String::from(str at π) ⇓ val(struct(data = ptr(h[0]), len = n, cap = n)) ⊣ Σ′
+```
+
+`String::from` of an empty `str` yields `empty(String)` and allocates
+nothing. An intrinsic that reads the bytes of a `str` or a `String` (`Show`,
+a string pattern, `Eq` once it exists) reads `data[0]` to `data[len−1]`. Those
+reads stay inside the buffer because of one invariant, `len ≤ cap` and
+`data` points to a live array of `cap` bytes. Only S9 makes that invariant
+hold. Without S9, a program could write `s.len = 1000;` and then make a view
+of `s`.
+
+## Relation to the checker
+
+The proof keeps the checker's state and the store in step. At each program
+point, for each place π that the checker tracks:
+
+| Checker | Store |
+|---------|-------|
+| `live` | Σ(π) is a value of the place's type, with no `○` slot, and its root is not `†` |
+| `moved`, `uninit` | Σ(π) = `○` |
+| `maybe` | either one. The store is the flag (EC10) |
+| loan of owner `o`, valid | the pointer is `null`, or it is `ptr(π′)` with π′ inside `o`, `o` live, and Σ(π′) a value of the pointee type |
+| loan killed | no claim. The checker rejects a use of it (B4) |
+
+Two more invariants hold:
+
+- **Unique ownership.** Every heap location is reachable by an owning path
+  (a field, an element or a payload, never through a pointer) from exactly
+  one live place. A function value owns nothing (C4), so no owning path goes
+  through one.
+- **Static data.** A pointer from a string literal points into an `ℓₛ`,
+  which is never freed (F2).
+
+The loan row is why B2 kills loans on every modification, even one that
+reallocates nothing. Assigning a new case to a vari changes which slots
+exist. A pointer that a pointer pattern took into the old payload (K9) would
+then point at a slot of another type.
+
+## Memory safety (stated, proof next)
+
+**Theorem (layer 4).** Take a module that the typing rules for layers 1–3
+accept, that the ownership check accepts, and whose generic code is
+monomorphized (R3). Its layer-4 evaluation never gets stuck. In particular:
+
+1. No read of a moved or unassigned place.
+2. No read or write through a pointer to a freed location. A non-`null`
+   pointer that is dereferenced reaches a value of its pointee type.
+3. No location is freed twice. `D-String` frees only a buffer that is not
+   `†`.
+4. **No leak.** If the module finishes without panic, every heap location it
+   allocated has been freed. This is **proposed**: it holds for the current
+   language, and it would forbid a later shared or leaking owner type.
+
+The proof goes in [Safety](./safety.mdx). It needs three lemmas: the
+agreement table above is preserved by each statement, drop and exit keep
+unique ownership, and monomorphization keeps a layer-3 program well typed.
+
+## Not in these rules
+
+| Gap | Where it goes |
+|-----|----------------|
+| The proof of the theorem | [Safety](./safety.mdx), next |
+| The prelude list type | S7. It would follow `String` under EC15 |
+| User-written allocation (`malloc`, FFI) | FFI design. EC15 then needs a rule for owner types that hold a raw pointer (R7) |

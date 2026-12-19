@@ -15,21 +15,22 @@ A panic ends the process and does not run `Drop` (EC5).
 
 ## Choices made while writing this check
 
-OC1, OC2 and OC4 were confirmed on 2026-12-13.
+OC1 and OC2 were confirmed on 2026-12-13. OC4 was decided on 2026-12-19.
 An owned heap collection starts empty (OC5): `String` is `""`, and a list of
 `T` is an empty list of `T`. A number starts at zero of its type (OC6). A
 `char` starts as `''` and a `bool` starts as `false` (OC7). An enum, a vari,
 and a struct that contains either have no default (OC8). A fixed array stores
 one empty value per element when the element type has one (OC9). A pointer
 and a `str` have no default (OC10). OC11–OC14 were written on 2026-12-16 to
-close gaps, and were confirmed the same day. The rest of the page is
+close gaps, and were confirmed the same day. OC15 and OC16 were written on
+2026-12-19 for the [run-time rules](./ownership-dynamics.mdx) and were confirmed the same day. The rest of the page is
 the check for rules that are already decided.
 
 | # | Choice | Status |
 |---|--------|--------|
 | OC1 | **Assignment order.** Evaluate the right-hand side, then drop the old value, then store. If the right-hand side moved the left-hand place, that place is not dropped again. | decided 2026-12-13 |
 | OC2 | **Drop order.** Locals of a scope end in reverse declaration order. After `Drop.drop`, the fields are dropped in declaration order. | decided 2026-12-13 |
-| OC4 | **A by-value pattern consumes the scrutinee** unless the scrutinee's type enforces `Copy`. A pointer pattern does not (K9). | decided 2026-12-13 |
+| OC4 | **A pattern consumes only when it matches and binds an owned part.** A pattern matches its subject in place. If it fails, nothing is consumed. If it succeeds and binds a non-`Copy` part by value, the subject is consumed: the bound parts move into the bindings, and the rest of the subject is dropped when the `if` ends (in a `loop`, when the iteration ends). A pattern that binds nothing by value never consumes: `is None`, `is Some(_)`, a literal, or a pattern whose bindings are all `Copy`. A pointer pattern never consumes (K9). So `if opt is None => return; endif; use(opt);` is legal. After `if opt is Some(s) => … endif;`, `opt` is `moved` on the path that matched and `live` on the other, so it is `maybe` (O6). A clause whose pattern matched but whose `and` failed has still consumed the subject. | decided 2026-12-19 |
 | OC5 | **An owned heap collection starts empty.** `let s : String;` owns `""`. A `let` of a list of `T` owns an empty list of `T`. The variable is live. An assignment drops that collection and stores the new one (OC1). The scope always drops it. | decided 2026-12-13 |
 | OC6 | **A number starts at zero of its type.** `let n : i32;` and `let n : u32;` own `0`. `let f : f32;` owns `0.0`. The variable is live. The other numeric types (`i8`, `i16`, `i64`, `isize`, `u8`, `u16`, `u64`, `usize`, `f64`) follow the same way (L8). | decided 2026-12-13 |
 | OC7 | **`char` starts as `''`, and `bool` starts as `false`.** Both variables are live. `''` occupies one byte and holds no character (S2, S4). | decided 2026-12-13 |
@@ -40,6 +41,8 @@ the check for rules that are already decided.
 | OC12 | **Assigning to a `maybe` place drops conditionally.** After the right-hand side (OC1), the old value is dropped only if the O6 flag says the place is live, then the new value is stored and the place is `live`. `if c => let t = s; endif; s = String::from("b");` is legal and frees the old `s` only on the path that did not move it. | decided 2026-12-16, derived from O2, O6 and OC1 |
 | OC13 | **A generic body is checked once, before monomorphization.** A type variable is a non-`Copy` owned type unless its bound includes `Copy`. A monomorphic copy is not checked again: replacing a variable with a concrete type only turns some moves into copies, so it cannot add an error. | decided 2026-12-16, derived from R10 and the sentence at the top of this page |
 | OC14 | **Nothing is moved out through a pointer** (O8). Reading `*>p` of a non-`Copy` type is an error, as for a field (O7). A by-value pattern on `*>p` is the same error. The `Drop` body cannot move `*>self`. The one exception is a statement that stores a value back into the same `*>p` (O9). | decided 2026-12-16, derived from O1 and O7 |
+| OC15 | **A field or element is assigned only inside a live value.** `p.f = e` and `a[i] = e` require the whole of `p` or `a` to be `live`. A struct that is `uninit` gets its value from one assignment to the whole place. Otherwise the struct would hold some fields and not others, and the drop at the end of the scope could not tell which fields to drop. | decided 2026-12-19, derived from O2 and the drop in [Dynamics of ownership](./ownership-dynamics.mdx) |
+| OC16 | **A header is a place with slots.** The headers of an `if` or `loop`, and the subject of `is`, are tracked as places: the place itself when the subject is a place (OC4), and otherwise a temporary. A by-value binding moves its slot, and that slot becomes `moved` on the edges that leave the clause, including the failure edge after a failed `and` (EC14). A later clause that binds a `moved` or `maybe` slot by value is an error. Testing a discriminant or a literal is not a use of the payload. | decided 2026-12-19, derived from OC4 and EC14 |
 
 ## The graph
 
@@ -64,7 +67,7 @@ straight sequence of statements. Edges are the control transfers:
 
 ## State
 
-A **place** is a local, a parameter, a capture, or a temporary. Temporaries
+A **place** is a local, a parameter, or a temporary. Temporaries
 die at the end of the statement that created them, unless a `let`, a
 `return`, or an argument takes them.
 
@@ -148,15 +151,21 @@ of that owner, so other loans of it die at the call (M5, B2). A `const *T`
 parameter does not. A returned borrowing value holds every loan of every
 borrowing argument (F1, F3). An owned result is a new temporary.
 
-**Pattern.** Under OC4 a by-value pattern moves the scrutinee unless it is
-`Copy`. The bindings are the new owners. A pointer pattern only borrows
+**Pattern.** Under OC4 a pattern consumes its subject only on the edge where
+it matches and binds a non-`Copy` part by value. The bindings are the new
+owners of those parts. On that edge the subject is `moved` from the binding
+on, and its remaining parts are dropped when the `if` ends. On the failure
+edge the subject keeps its occupancy. A subject that is a field or element
+(O7), or `*>p` (O8), cannot have a non-`Copy` part bound by value, but it can
+still be tested. A pointer pattern only borrows
 (K9). `let _ = e` moves or copies `e` and drops it at that statement (O3).
 
-**Closure.** Building a `func` captures at that point, not at the call. A
-`Copy` capture is copied (C2). Any other owned capture is moved (C1). A
-captured pointer is copied, and the closure holds that loan (C3). The
-closure's body is its own graph. A captured `*T` counts as a modification
-when the closure is called. A captured `const *T` does not.
+**Function value.** A `func` captures nothing (C1), so building one moves
+and borrows nothing. Its body is its own graph. A function type is `Copy`
+(C5), so a call copies its callee. A stored partial application holds only
+`Copy` arguments (C7). One that stored a pointer holds that loan (C4, D1).
+Calling it passes the pointer as the argument, so a stored `*T` counts as a
+modification at that call (M5), and a stored `const *T` does not.
 
 **Return.** The returned place is moved into the result, so it is not dropped
 (O3). A returned loan must come from a parameter or from static data. A loan
@@ -207,7 +216,7 @@ A drop of a value runs in this order (R7, OC2):
    by that assignment.
 
 A type that does not enforce `Drop` still drops its fields (O3, R7). A `Copy`
-value has no drop. A closure drops the values it captured (C4).
+value has no drop. A function value owns nothing, so it has no drop (C4).
 
 Loans of a place die when it is dropped (B3). The check rejects a loan that
 would have to be used after that point.

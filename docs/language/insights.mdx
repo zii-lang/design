@@ -180,7 +180,7 @@ explains the reasoning behind them.
   branch, the compiler can't know at the end of scope whether to free it.
   It keeps a hidden boolean. Rust does exactly this ("drop flags").
 
-## Fields, closures and traits
+## Fields, function values and traits
 
 *2026-12-05*
 
@@ -188,13 +188,11 @@ explains the reasoning behind them.
   could be moved out, `p` would be partly valid, and the compiler would have
   to track moves per field and drop the remaining fields one by one. With
   "clone or view only", a struct is always either fully owned or fully moved.
-- **Move-by-default closures need no capture syntax.** Rust captures by
-  reference by default and needs the `move` keyword for the other case. In
-  ZLang, sharing is spelled with what already exists: capture a pointer
-  (`let p = &>x;`), and D1 turns the closure into a borrower.
-- **A closure that copies a counter changes only its copy.** `func() { n += 1; }`
-  increments the closure's own `n`. This is a common surprise for
-  people coming from C# or JavaScript, where closures share the variable.
+- **A function that captures nothing needs no capture rules.** A `func`
+  body sees only its parameters, its locals and the module-level functions
+  (C1, C2). A value it needs is an argument, and sharing is a pointer
+  argument (C3). So there is no capture syntax, no question of copying or
+  moving into a closure, and no hidden state that a call can change.
 - **`Copy` and `Drop` exclude each other.** If a type has cleanup code,
   copying it bit for bit would run that cleanup twice, for example closing a
   file twice. That is why Rust forbids implementing both, and why deriving
@@ -522,6 +520,27 @@ Reading list, roughly in order:
   S3, L8, S4, L9, and S5 do not supply `""`, `0`, `''`, `false`, or empty
   array slots for an omitted field. `let x = func…` at module
   scope is still allocated empty until that statement runs (K7).
+
+## Dynamics of ownership
+
+*2026-12-19*
+
+- **The drop flag is the store.** If a move leaves an explicit "empty" mark
+  in its source, then O6's hidden flag needs no rule of its own. A drop skips
+  an empty place and drops a full one. A compiler stores a real bit only
+  where the checker says `maybe`, because everywhere else the checker
+  already knows which case holds.
+- **Writing the run-time rules finds the holes in the static ones.** The
+  checker looked complete until each value had to be dropped exactly once.
+  Then the holes showed. Public `String` fields let `len` lie about the
+  buffer (S9). A closure that owned a capture was not `Copy`, so a call
+  moved its callee, and a body could move a capture out on two calls. Z
+  dropped captures (C1), which makes every function value `Copy` (C5). A
+  stored partial application could move its argument into two calls (C7).
+- **Stale pointers are type confusion, not only use-after-free.** Assigning
+  a new case to a vari changes which payload slots exist. A pointer taken
+  into the old payload then points at a slot of another type, even though
+  nothing was freed. That is why B2 kills loans on every modification.
 
 ## Mechanizing the rules
 

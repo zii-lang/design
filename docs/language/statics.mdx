@@ -113,6 +113,7 @@ or an array whose element has an empty value (S5).
 | S6 | `let v : str;` has no default. A pointer has none either. A use before a value is specified is a compile error. `let p : *T;` is not `null`. Decided 2026-12-13 (OC10). |
 | S7 | The owned heap collections are the prelude types `String` and, once the prelude declares it, its list type. No other type is one. A user type that enforces `Drop` and owns a buffer is not one, so S3 does not apply to it. **decided** 2026-12-16, derived from OC5, which names only `String` and a list of `T`. No list type is declared yet. |
 | S8 | The `data` field of `str` is `const *char`, not `*char`. A view never writes its bytes, and a string literal's bytes are read-only (S1). With `*char`, `*>v.data = 'x'` would type-check and write read-only memory. **decided** 2026-12-16, derived from S1 and the meaning of a view. |
+| S9 | **The fields of `str` and `String` belong to the prelude.** User source cannot read, write or take `&>` of `data`, `len` or `cap`, and cannot build either type with a struct literal. Prelude source can. Length and bytes come from prelude functions. Without this rule, `s.len = 1000;` followed by a view of `s` reads past the buffer, and `str \{ data = &>c, len = 5 \}` makes a view of 5 bytes that holds one. `let p = s.data; let _ = s;` also leaves a pointer into a freed buffer, and that pointer holds no loan. **decided** 2026-12-19, derived from B5 and the string invariant in [Dynamics of ownership](./ownership-dynamics.mdx) (EC15). |
 
 A `String` is built from a `str` through a library function that copies the
 text, so no implicit conversion is needed. R20 (decided 2026-12-16) makes that
@@ -248,27 +249,34 @@ print(t);               // fine
 | Rule | Statement |
 |------|-----------|
 | O7 | Nothing can be moved out of a struct field or an array element (decided 2026-12-05). `let x = p.name;` is an error when the field's type moves (O4). To get the value, clone it (`p.name.clone()`) or take a view of it. Fields of copyable types are copied as usual. |
-| O8 | Nothing can be moved out through a pointer. `let x = *>p;` is an error when the pointee's type moves (O4). A by-value pattern on `*>p` is the same error (OC4); match `p` itself, which binds pointers (K9). The owner keeps the value, so it is dropped once. Without this rule, `let t = *>p;` with `p : *String` leaves two owners of one buffer, and both are dropped. **decided** 2026-12-16, derived from O1 (one owner) and O7. |
+| O8 | Nothing can be moved out through a pointer. `let x = *>p;` is an error when the pointee's type moves (O4). A pattern on `*>p` that binds a non-`Copy` part by value is the same error (OC4); match `p` itself, which binds pointers (K9). A pattern that only tests, such as `*>p is None`, is allowed. The owner keeps the value, so it is dropped once. Without this rule, `let t = *>p;` with `p : *String` leaves two owners of one buffer, and both are dropped. **decided** 2026-12-16, derived from O1 (one owner) and O7. |
 | O9 | **Take and put back.** A move out through a pointer is allowed when the same statement stores a value back into that place: `*>p = p.with_x(1);` with `with_x: func(self: S, x: i32) : S`, or `*>p = f(*>p);`. The owner holds exactly one value again before the statement ends. Nothing can see the gap. The move counts as a modification (O5), so every other pointer to that owner is already invalid (B2). A panic in between ends the process without running `Drop` (EC5), so the empty place is never dropped. Between the move and the store, `*>p` may not be read again: `*>p = p.with_x(p.n);` is an error, because the argument runs after the receiver (EC1). Any other move out through a pointer stays an error (O8). Decided 2026-12-16. |
 
-### Closures (decided 2026-12-05)
+### Function values
+
+A `func` expression is a plain function. It sees no local variables from
+around it. A value it needs is passed in as a parameter.
 
 | Rule | Statement |
 |------|-----------|
-| C1 | A `func` expression that uses a variable from an enclosing scope captures it. A captured owned value is **moved** into the closure (O1), so the outer variable can't be used afterwards (O2). |
-| C2 | A captured value of a copyable type (O4) is copied. The closure modifies only its own copy, never the outer variable. |
-| C3 | To share instead of move, capture a pointer: `let p = &>x; let f = func() { use(p); };`. The pointer is copied into the closure, so by D1 the closure is a borrowing value that borrows from `x`. |
-| C4 | A closure is dropped like any other owned value (O3), together with everything it captured. |
+| C1 | **A `func` captures nothing.** Its body sees its own parameters, its own locals, and the module-level names in C2. It does not see the locals of an enclosing function or block. Naming one is an error. Pass the value as a parameter instead. **decided** 2026-12-19. |
+| C2 | **Module-level functions are visible in every body.** A body may name any module-level function (a module-level `let x = func…`, K7), including its own name, so recursion works. Types, traits and `enforce` blocks stay visible as before. A module-level `let` that is not a function is not visible inside a body. Without this limit, a module-level `String` would be global state that any function could move or modify. A local `let f = func…` cannot name itself, so a recursive function is written at module level. **decided** 2026-12-19, derived from C1 and K7. |
+| C3 | **Sharing goes through a pointer parameter.** `let bump = func(p: *i32) \{ *>p += 1; \}; bump(&>n);` modifies `n`. The call borrows `n` as any call does (M5, F1). **decided** 2026-12-19, derived from C1. |
+| C4 | **A function value owns nothing.** It holds no captures (C1), and a stored partial application holds only `Copy` arguments (C7). Dropping it does nothing. A function value that stored a pointer argument is a borrowing value that holds that pointer's loans (D1). **decided** 2026-12-19, derived from C1 and C7. |
+| C5 | **A function type enforces `Copy`.** A function value is copied, never moved, so `f()` leaves `f` usable and `f` can be called again. This follows from C4: there is nothing in a function value that a copy could duplicate. **decided** 2026-12-19, derived from C4 and R6. |
+| C7 | **A stored partial application holds only `Copy` arguments.** `f(a)` that is not applied to its remaining arguments in the same expression stores `a` in the resulting function value. That is allowed only when `a`'s type enforces `Copy`. `f(a, b)` and `f(a)(b)` in one expression may pass any argument: they are one call. To keep an owned argument for later, keep the value itself and pass it when making the call, or store a pointer to it. **decided** 2026-12-19. Without it, `let g = f(s); g(1); g(2);` would move `s` into the body twice. |
 
 ```z
-let s : String = String::from("hi");
-let f = func() { print(s.view()); };   // s is moved into f (C1)
-print(s.view());                       // error: s was moved (O2)
-
 let n : i32 = 0;
-let g = func() { n += 1; };            // g has its own copy of n (C2)
-g();
-print(n);                              // prints 0
+let g = func() { n += 1; };            // error: n is not visible in the body (C1)
+
+let bump = func(p: *i32) { *>p += 1; };
+bump(&>n);                             // n is 1 (C3)
+
+let fact = func(k: u64) : u64 {        // at module level
+    if k == 0 => return 1; endif;
+    return k * fact(k - 1);            // fact names itself (C2)
+};
 ```
 
 ## Enums and variants (decided 2026-12-12)

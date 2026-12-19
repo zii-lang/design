@@ -104,7 +104,12 @@ escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
 *)
 
 (* Preprocessing runs before parsing and is not part of this grammar:
-     "#" "if" ... ( "#" "elif" ... )* [ "#" "else" ... ] "#" "end"     *)
+     "#" "if" ... ( "#" "elif" ... )* [ "#" "else" ... ] "#" "end"
+   (* proposed *) Open question: a `#if` around a `pub` declaration would
+   make a module's signature differ between platforms (Modules page, U15).
+   The choices are to keep `#if` with one signature on every platform, to
+   drop it for per-target files that Zolal selects, or to defer it with
+   macros. *)
 
 
 (* =========================================================================
@@ -294,8 +299,11 @@ atom_type       ::= "(" annotation ")"
    anonymous struct types (K6). *)
 
 type_name       ::= IDENTIFIER [ generic_args ] ( "::" IDENTIFIER [ generic_args ] )*
-(* `a::b` type paths are proposed; today the parser accepts only a bare
-   IDENTIFIER. `I::Item` names an associated type, and
+(* `a::b` type paths are decided (2026-12-19). A path names a type in a
+   module (`geom::Point`, Modules page, U6 and U7) or an associated type.
+   The parser does not accept them yet (PARSER_CONFORMANCE.md in the Zaban
+   repository).                                                 (* docs *)
+   `I::Item` names an associated type, and
    `Iterator<Count>::Item` is the explicit form (R19), which is why each
    segment may carry arguments. *)
 
@@ -551,10 +559,12 @@ literal_pattern ::= [ "-" ] NUMERIC | STRING | CHAR | "true" | "false" | "null"
 
 
 (* =========================================================================
-   9. Reserved for macros (Racket-style)                        (* proposed *)
+   9. Reserved for macros (Racket-style)                        (* docs *)
    =========================================================================
-   Not specified yet. Constraints this grammar already respects so macros
-   can be added later without breaking changes:
+   The reservation is decided (2026-12-19). The macro design itself is
+   deferred: hygiene, what a macro may expand to, and how macros cross
+   modules are not specified. Constraints this grammar keeps so macros can
+   be added later without breaking changes:
      - The `@`, `@@` and `@:` tokens are reserved for meta and macro forms.
        The AST already has a MetaStatement node, and the generics post uses
        `@:op`.

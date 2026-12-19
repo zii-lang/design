@@ -36,9 +36,11 @@ stuck. In particular:
 2. no read or write through a pointer to a freed location, and a non-`null`
    pointer that is dereferenced reaches a value of its pointee type;
 3. no location is freed twice;
-4. if the module finishes without panic, every heap location it allocated
-   has been freed. This point is **proposed** as a promise of the language.
-   The proof shows that it holds for the current rules.
+4. if the program finishes without panic, every heap location it allocated
+   has been freed. This is a promise of the language, **decided**
+   2026-12-19: a later feature that could leak, such as a shared owner type
+   that allows cycles or a function that forgets a value, must keep it or
+   is rejected.
 
 By Lemma M in [Safety](./safety.mdx), the program after monomorphization
 type-checks at layers 1–2. The layer 1–2 soundness theorem then covers every

@@ -322,9 +322,9 @@ then point at a slot of another type.
 **Theorem (layer 4).** A module that the layer 1–3 rules and the ownership
 check accept, and whose monomorphization finishes, never gets stuck in this
 evaluation. It never reads a moved or unassigned place, never reads or writes
-through a pointer to a freed location, never frees a location twice, and,
-**proposed** as a promise of the language, frees every heap location it
-allocated when it finishes without panic.
+through a pointer to a freed location, never frees a location twice, and frees
+every heap location it allocated when it finishes without panic. That last
+part is a promise of the language, decided 2026-12-19.
 
 The proof is [Memory safety](./memory-safety.mdx). It keeps the table above,
 unique ownership and well-formed strings as an invariant, and it uses Lemma M

@@ -33,7 +33,7 @@ review, and were confirmed the same day, as were K25–K27. Each row gives its s
 | K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
 | K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
 | K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). An enum has no type parameters. The tag type is the optional annotation after `enum`, and it is an integer type. | Declarations |
-| K13 | **Array sizes are integer literals.** `T[n]` needs a literal `n`. Constant expressions come later. | WF-Array |
+| K13 | **Array sizes are constant expressions.** `T[n]` needs an `n` that is a constant expression of type `usize` (K28). Decided 2026-12-21. | WF-Array |
 | K14 | **Equality in layers 1–2** covers numbers, `bool`, `char`, enums and pointers only. Comparing structs, `str` or `String` needs traits (layer 3). | T-Eq |
 | K15 | **Case names.** Cases are written `N::C`. Bare names work only for the prelude cases `Some`, `None`, `Ok` and `Err`. | T-Ctor |
 | K16 | **`when all` makes the `if` unit.** With independent clauses, several bodies may run, so there is no single value. | T-IfFull |
@@ -48,6 +48,7 @@ review, and were confirmed the same day, as were K25–K27. Each row gives its s
 | K25 | **Prelude trait names are reserved.** A module may not declare a trait with the name of a prelude trait. U10 widens this to every prelude name (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, the operator traits). Otherwise a local `trait Show` would hide the prelude one, and `e!!` (EC6) would no longer see the user's `enforce`. Decided 2026-12-16. | WF-Trait |
 | K27 | **Methods see through one pointer, as fields do (K8).** When `p : *S` or `const *S` and `p.m` is not a field, T-Method first looks for `m` on the pointer type itself. Only when that finds nothing does it look at `S`, as if the call were `(*>p).m`. The pointer is tried first because the prelude enforces `Copy`, `Clone` and `Eq` for pointers, so `p.clone()` copies the pointer and `p.eq(q)` compares pointers. One level only, the same as K8: `* *S` does not reach `S`. Through `const *S`, a `self: *S` method is rejected (M2, P-DerefConst). A `self: S` method through a pointer copies when `S` enforces `Copy`, and is otherwise an error, because it moves out through the pointer (O8), unless the result is stored straight back into `*>p` (O9). A `null` pointer panics at the call (EC2). Decided 2026-12-16. | T-Method, T-MethodPtr |
 | K26 | **A borrowed receiver may be a temporary.** When T-Method or T-TraitOp borrows a receiver or operand that is not a place, the compiler stores it in a hidden local that lives until the end of the statement, and borrows that. So `a == make_point()`, `f().clone()` and `"hi".show()` type-check. `&>f()` written in source stays an error (K17). A borrowing result from such a call borrows the hidden local, so it cannot be used after the statement (B3). Decided 2026-12-16. | T-Method, T-TraitOp |
+| K28 | **Constant expressions.** A constant expression is evaluated when compiling, and needs nothing the program computes at run time: its type, its values and its operations are all known then. It is one of: a literal of a number, a `bool`, a `char` or a string; a name bound by a `let const` whose initializer is a constant expression (U22); an operator of T-Arith, T-Bit, T-Shift, T-Eq, T-Ord, T-Logic, T-Not, T-Neg or T-BitNot applied to constant expressions; an array literal of constant expressions, or an index into one by a constant expression; a struct or vari literal whose parts are constant expressions, or a field of one; an enum member. Its type is a number, `bool`, `char`, `str`, an enum, or a fixed array, struct or vari built from these. `16 * 4` is constant. `16 * a` is constant only when `a` is a constant. A case that would panic at run time (EC2: overflow, division by zero, a shift count out of range, an index out of bounds) is a compile error. No function call is a constant expression, not even `i64::from`. **decided** 2026-12-21. | WF-Array, U22 |
 
 ## Notation
 
@@ -716,7 +717,8 @@ parameter that occurs only behind `*` still counts as occurring.
 for `Copy`, `Clone`, `Drop`, `Show`, `View`, the operator traits, and `From` (R12, R14). They are
 already accepted by the rules below. `String` enforces `Drop`. `*τ` and
 `const *τ` enforce `Copy` for every τ. `τ[n]` enforces `Copy` when τ does.
-No rule here adds `Eq` or `Ord` for `str` or `String`.
+`str` and `String` enforce `Eq` and `Ord` (R23, R24), and `τ[n]` enforces
+`Eq` or `Ord` when τ does (R26). `option` and `result` enforce neither (R25).
 
 ### Declarations
 
@@ -1119,9 +1121,8 @@ them:
 | Gap | Waits for |
 |-----|-----------|
 | Initialization before use, moves, borrows, drops | [Ownership](./ownership.mdx). An owned heap collection starts empty (OC5, S3). A number starts at zero of its type (OC6, L8). `char` starts as `''` and `bool` as `false` (OC7). An array stores one empty element per slot when the element type has an empty value, and otherwise the initializer is required (OC9, S5). A pointer and a `str` have no default (OC10). An enum, a vari, or a struct that contains either has no default (OC8). Any other `let` with no initializer is `uninit` until assigned |
-| Prelude `Eq` and `Ord` for `str` and `String`. Resolution already covers an `enforce` once one exists | A later prelude `enforce` |
-| Prelude `Show` function text | Types decided 2026-12-14: every integer width, `bool`, `char`, `String`, and `str`. The text each `show` returns is in [Statics](./statics.mdx). The function source is written with the prelude. `f32`, `f64`, and pointers are not in this set |
+| Function calls in constant expressions (as C++ `constexpr` or Zig `comptime`) | After v1.0.0. K28 allows operators only |
 | Variadic parameters `..` | FFI design |
-| Constant expressions in array sizes | Later |
+| Array sizes as generic parameters (`func<T, N : usize>`) | Later. K28 covers sizes that are constants |
 | Monomorphization that does not finish: two module-level generic functions calling each other at growing types (K7) | A depth limit or a check that rejects the cycle. Compile time only (Lemma M in [Safety](./safety.mdx)) |
 

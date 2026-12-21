@@ -439,7 +439,9 @@ the `let` is reached, it stores the same function again. A call to a
 module-level function therefore never loads an empty location. A module-level `let` of a heap collection, a number, a
 `char`, a `bool`, or an array whose element has an empty value, with no
 initializer, stores its starting value when that statement is reached
-(S3, L8, S4, L9, S5), the same as a local. `type`, `trait` and `enforce` have no runtime step.
+(S3, L8, S4, L9, S5), the same as a local. `type`, `trait` and `enforce` have no runtime step. Neither has a constant
+(K28, U22): its value is computed when compiling, and each use of it is that
+value.
 Aliases are expanded before evaluation. Type arguments are erased.
 
 ## After monomorphization
@@ -475,5 +477,3 @@ not a stuck one.
 | Gap | Where it goes |
 |-----|----------------|
 | Which places are live, when a copy is a move, when `Drop.drop` runs | The check is [Ownership](./ownership.mdx). The run-time steps are [Dynamics of ownership](./ownership-dynamics.mdx). Panic ends the process and does not run `Drop` (EC5). |
-| `Eq` and `Ord` for `str` and `String` | A later prelude `enforce`. A string pattern already matches bytes. |
-| Prelude `Show` function text | Types decided 2026-12-14: every integer width, `bool`, `char`, `String`, and `str`. The text is in [Statics](./statics.mdx). The function source is written with the prelude |

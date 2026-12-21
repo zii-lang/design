@@ -262,7 +262,7 @@ around it. A value it needs is passed in as a parameter.
 | Rule | Statement |
 |------|-----------|
 | C1 | **A `func` captures nothing.** Its body sees its own parameters, its own locals, and the module-level names in C2. It does not see the locals of an enclosing function or block. Naming one is an error. Pass the value as a parameter instead. **decided** 2026-12-19. |
-| C2 | **Module-level functions are visible in every body.** A body may name any module-level function (a module-level `let x = func…`, K7), including its own name, so recursion works. That includes the functions of the other files of its module (U3) and the `pub` functions a `use` brings in (U6). Types, traits and `enforce` blocks stay visible as before. A module-level `let` that is not a function is not visible inside a body. Without this limit, a module-level `String` would be global state that any function could move or modify. A local `let f = func…` cannot name itself, so a recursive function is written at module level. **decided** 2026-12-19, derived from C1 and K7. |
+| C2 | **Module-level functions are visible in every body.** A body may name any module-level function (a module-level `let x = func…`, K7), including its own name, so recursion works. That includes the functions of the other files of its module (U3) and the `pub` functions a `use` brings in (U6). A constant (U22) is visible in every body too: it holds no state, so it is what C2's limit allows. Types, traits and `enforce` blocks stay visible as before. A module-level `let` that is not a function is not visible inside a body. Without this limit, a module-level `String` would be global state that any function could move or modify. A local `let f = func…` cannot name itself, so a recursive function is written at module level. **decided** 2026-12-19, derived from C1 and K7. |
 | C3 | **Sharing goes through a pointer parameter.** `let bump = func(p: *i32) \{ *>p += 1; \}; bump(&>n);` modifies `n`. The call borrows `n` as any call does (M5, F1). **decided** 2026-12-19, derived from C1. |
 | C4 | **A function value owns nothing.** It holds no captures (C1), and a stored partial application holds only `Copy` arguments (C7). Dropping it does nothing. A function value that stored a pointer argument is a borrowing value that holds that pointer's loans (D1). **decided** 2026-12-19, derived from C1 and C7. |
 | C5 | **A function type enforces `Copy`.** A function value is copied, never moved, so `f()` leaves `f` usable and `f` can be called again. This follows from C4: there is nothing in a function value that a copy could duplicate. **decided** 2026-12-19, derived from C4 and R6. |
@@ -463,8 +463,9 @@ takes that type from context (L1), so `x << 1` works.
 The prelude enforces `Eq` for the types layers 1–2 already compare (K14):
 numbers, `bool`, `char`, enums and pointers. It enforces `Ord` for numbers
 and `char`. It enforces the bitwise traits for the integer widths and for
-`bool`, and `BitNot` for the integer widths. `str` and `String` get none of
-these until an `enforce` says so.
+`bool`, and `BitNot` for the integer widths. `str` and `String` get `Eq`
+and `Ord` (R23, R24), and an array gets them from its element type (R26).
+`option` and `result` get neither (R25).
 
 `+=` and the other compound assignments stay T-CompAssign: the binary
 operator must be legal, and the left side must be a mutable place. For a
@@ -503,7 +504,9 @@ Show::show(&>x);       // the Show method; &>x matches self: const *T
 `x.show()` with only `Show` enforced is the same call as `Show::show(&>x)`. For `self: T` the explicit receiver is the value, `Add::add(x, y)`, not a pointer.
 
 The prelude enforces `Show` for every integer width, for `bool`, for `char`,
-for `String`, and for `str` (decided 2026-12-14). Each enforce is an
+for `String`, and for `str` (decided 2026-12-14). It also enforces `Show`
+for `f32` and `f64`, and for `option<T>`, `result<T, E>` and `T[n]` when
+their parts enforce `Show` (decided 2026-12-21). Each enforce is an
 intrinsic. The function text is written with the prelude. What `show` returns
 is fixed:
 
@@ -513,8 +516,12 @@ is fixed:
 | `bool` | `"true"` or `"false"`. |
 | `char` | A `String` of that one byte. `''` is `""`. |
 | `String`, `str` | Those bytes as a `String`. |
+| `f32` `f64` | The shortest decimal that reads back as the same value: `0.1`, `1e30`, `-0.0`. `NaN`, `inf` and `-inf` for the special values. |
+| `option<T>` | `Some(` then the payload's `show`, then `)`, or `None`. |
+| `result<T, E>` | `Ok(…)` or `Err(…)`, with the payload's `show` inside. |
+| `T[n]` | `[`, each element's `show` separated by `, `, then `]`. `[]` when `n` is 0. |
 
-`f32`, `f64`, and pointers are not in this set. `Debug` is the R11 example
+Pointers are not in this set. `Debug` is the R11 example
 above. It is not a prelude enforce.
 
 ```z
@@ -560,6 +567,10 @@ types that every `enforce` must define.
 | R20 | **Conversions are one trait.** `trait From<T, S> { from: func(x: S) : T; };`. The R12 pairs are prelude `enforce` blocks of that trait: `enforce From<u8> for i32`, and so on, still only where every value fits. `i32::from(a)` chooses the `enforce` by the argument's type (T-From). The prelude also enforces `From<str> for String` (R14). A user may enforce `From<S> for MyType` for any `S`, because `MyType` is local (R4). `enforce From<MyType> for i32` is rejected outside the prelude: neither `From` nor `i32` is local. **decided** 2026-12-16, derived from R12, R14 and R17. |
 | R21 | **`Iterator`.** `trait Iterator<T> { type Item; next: func(self: *T) : option<Item>; };` is a prelude trait (R16). `loop it.next() is Some(x) => … endloop;` drives it. **decided** 2026-12-16, derived from R16 and R18. |
 | R22 | **A bound on an associated type.** `type Item : Show;` in the trait makes every `enforce` define `Item` as a type that satisfies `Show`, and gives a generic body the fact `I::Item : Show`. The same bound list as R10. Decided 2026-12-16. |
+| R23 | **`Eq` for `str` and `String` compares bytes.** The prelude enforces `Eq` for both. Two strings are equal when they have the same `len` and the same byte at every position. There is no Unicode normalization, because a `char` is a byte (S2). A string pattern already compares the same way (EC7). Each type compares only with itself (R9), so with `s : String`, `s == "hi"` is a type error, and the comparison is written `s.view() == "hi"`. **decided** 2026-12-21. |
+| R24 | **`Ord` for `str` and `String` is byte order.** The prelude enforces `Ord` for both. The first byte that differs decides, compared as an unsigned number. When one string runs out first, it is the smaller: `"ab" < "abc"`, and `""` is smaller than every other string. So `"apple" < "apricot"`, `"Zebra" < "apple"` (every uppercase ASCII letter before every lowercase one), and `"z" < "é"`. For UTF-8 this is the order of Unicode code points. An order that follows a human language belongs in a library. **decided** 2026-12-21. |
+| R25 | **`option` and `result` are not compared.** The prelude enforces neither `Eq` nor `Ord` for `option<T>` or `result<T, E>`, and R4 keeps any other package from doing it. The payload is taken out and compared instead: `if a is Some(x) and x == 3 => … endif;`, or a literal pattern, `if a is Some(3) => … endif;`, which already compares the payload (patterns in [Dynamics](./dynamics.mdx)). A `result` is matched into `Ok` and `Err` the same way. **decided** 2026-12-21. |
+| R26 | **Arrays compare element by element.** The prelude enforces `Eq` for `T[n]` when `T` enforces `Eq`: two arrays are equal when every element is (`[1, 2] == [1, 2]`). It enforces `Ord` for `T[n]` when `T` enforces `Ord`: the first element that differs decides, as for strings (R24). Both arrays have the same `n`, because the type includes it. **decided** 2026-12-21. |
 
 ```z
 trait Iterator<T> {

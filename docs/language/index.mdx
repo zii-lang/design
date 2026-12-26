@@ -30,8 +30,8 @@ projects implement what is written here.
 |-------|----------|--------|
 | 1 | Core typing: literals, variables, functions, control flow, patterns | Rules written |
 | 2 | Generics, `option`, `result`, error operators | Rules written. Evaluation written 2026-12-12 |
-| 3 | Traits: several parameters, associated types, prelude traits, conversions | Rules written 2026-12-08, R1–R12. R14–R22 and K27 decided 2026-12-16 |
-| 4 | Ownership checking: moves, borrows, drops | Algorithm written 2026-12-13. OC1, OC2, OC4–OC14 decided. Evaluation written 2026-12-19: EC8–EC15, OC15 and OC16 decided |
+| 3 | Traits: several parameters, associated types, prelude traits, conversions | Rules written. R1–R26 decided |
+| 4 | Ownership checking: moves, borrows, drops | Check, evaluation and memory-safety proof written. OC1–OC18 (no OC3) and EC8–EC17 decided |
 
 A `let` of an owned heap collection starts empty (S3, OC5). A `let` of a
 number starts at zero of that type (L8, OC6). `let c : char;` starts as `''`, one byte that holds no character.
@@ -44,10 +44,7 @@ with no initializer has no value until assigned.
 A struct literal fills an omitted field only from a default written on that
 field.
 
-Evaluation of layers 1–2 is in [Dynamics](./dynamics.mdx). EC1–EC4 were
-confirmed on 2026-12-12. EC5, decided 2026-12-14, says a panic ends the
-process. EC6, the same day, says `Err(x)!!` prints `x` through `Show`. The prelude
-enforces `Show` for every integer width, `bool`, `char`, `String`, and `str`.
-The function text is written with the prelude. The safety argument is in [Safety](./safety.mdx).
-It does not cover layer 4. K21, decided 2026-12-12, makes a skipped `return`
-leave the block typed as its last statement.
+Evaluation of layers 1–2 is in [Dynamics](./dynamics.mdx). A panic ends the
+process without running `Drop` (EC5), and `Err(x)!!` prints `x` through
+`Show` (EC6). The safety argument for layers 1–3 is in [Safety](./safety.mdx).
+Layer 4 has its own proof in [Memory safety](./memory-safety.mdx).

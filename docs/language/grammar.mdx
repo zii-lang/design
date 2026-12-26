@@ -3,7 +3,7 @@ title: Grammar
 sidebar_position: 2
 ---
 
-The normative syntax of Z (ZLang). The notation, status tags and disambiguation rules are explained in the comments of the grammar itself. Differences between this grammar and the current Zaban parser are tracked in the [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/PARSER_CONFORMANCE.md).
+The normative syntax of Z (ZLang). The notation and disambiguation rules are explained in the comments of the grammar itself.
 
 ```text
 (* =========================================================================
@@ -18,17 +18,9 @@ The normative syntax of Z (ZLang). The notation, status tags and disambiguation 
      ( x )+         one or more
      x | y          alternative
 
-   Status tags (in comments)
-     (* code *)      implemented by the parser today (bugs aside)
-     (* docs *)      documented in the Zaban AST README or docs/_posts, not parsed yet
-     (* proposed *)  not backed by code or docs; needs to be confirmed
-
-   Divergences between this file and the parser are tracked in
-   PARSER_CONFORMANCE.md in the Zaban repository.
-
    Design constraints that apply to the whole grammar:
      - Context-free and parseable by recursive descent with bounded lookahead.
-       The two places that need more lookahead are listed under
+       The places that need more lookahead are listed under
        "Disambiguation" at the end.
      - Every construct starts with a distinct token, so a future Racket-style
        macro expander can run before full parsing (see section 9).
@@ -61,7 +53,7 @@ keyword ::= "null" | "true" | "false"
    `enforce Name for Type`. Loops are `loop`, so `for` is not a loop keyword.
    `self` is the receiver parameter, not a `let` name.
    `use`, `pub` and `private` are the module syntax (Modules page, U6, U11
-   and U12, decided 2026-12-19).                                 (* docs *) *)
+   and U12, decided 2026-12-19). *)
 
 NUMERIC         ::= decimal | hex | octal | binary | float
 decimal         ::= digit ( digit )*
@@ -99,8 +91,7 @@ escape          ::= "\" ( "n" | "r" | "t" | "0" | "\" | "'" | '"' )
    Longest-match hazard: because `?&`, `?|`, `?!` and `!!` are single
    tokens, `x?&&y` lexes as `?&` `&`, `x?!=y` as `?!` `=`, and `!!flag` as
    one `!!` token. The parser must split these tokens where the grammar
-   expects `?` or `!` followed by another operator (PARSER_CONFORMANCE.md in the Zaban repository,
-   item L3).
+   expects `?` or `!` followed by another operator.
 *)
 
 (* Preprocessing runs before parsing and is not part of this grammar:
@@ -119,7 +110,7 @@ module          ::= ( statement )* EOF
 (* One file. A module is a directory of these files (Modules page, U2).
    Only `main.z` may hold statements at its top level. Every other file
    holds only `use`, `type`, `trait`, `enforce` and `let x = func…`
-   (U19, U20). That is a static check, not grammar.             (* docs *) *)
+   (U19, U20). That is a static check, not grammar. *)
 
 statement       ::= declaration ";"
                   | block
@@ -150,11 +141,11 @@ declaration     ::= [ "pub" ] ( let_decl | type_decl | trait_decl )
                   | enforce_decl
                   | use_decl
 (* `pub` is allowed only at the top level of a module file, and not in
-   `main.z` (U11, U21). An enforce takes no `pub` (U13).        (* docs *) *)
+   `main.z` (U11, U21). An enforce takes no `pub` (U13). *)
 
 use_decl        ::= "use" [ IDENTIFIER "=" ] IDENTIFIER ( "::" IDENTIFIER )*
 (* `use std::io;` binds `io`. `use out = std::io;` binds `out` (U6). The
-   first segment is a package name (U7).                        (* docs *) *)
+   first segment is a package name (U7). *)
 
 let_decl        ::= "let" [ "const" ] IDENTIFIER [ ":" annotation ] [ "=" expression ]
 (* Variables are mutable by default. `let const` makes the variable read-only,
@@ -174,10 +165,10 @@ type_body       ::= struct_type | enum_type | vari_type | annotation
    (Statics page, K6). *)
 
 (* Generic functions put their type parameters on the function expression,
-   never on the `let` (the generics post in the Zaban docs):
+   never on the `let`:
        let add = func<T>(a: T, b: T) : T { return a + b; };              *)
 
-(* Traits (Statics page, R1–R10).                                (* docs *)
+(* Traits (Statics page, R1–R10).
    A trait has one or more type parameters and no bound on them (R1, R10,
    decided 2026-12-08; several parameters decided 2026-12-16, R17). `trait Add<T : Copy>` is a syntax error. An enforce may
    quantify its own parameters, for a blanket such as option<T>.
@@ -223,7 +214,7 @@ enforce_item    ::= IDENTIFIER ":" "func" "(" [ param_list ] ")"
    writes the braces. *)
 
 
-(* Signature files (Modules page, U16–U18, decided 2026-12-19).  (* docs *)
+(* Signature files (Modules page, U16–U18, decided 2026-12-19).
    A module directory may hold one `.zi` file. It lists what the module
    exports, with no bodies.                                             *)
 signature_file  ::= ( sig_item ";" )* EOF
@@ -244,7 +235,7 @@ sig_type_body   ::= type_body
 
 
 (* =========================================================================
-   4. Generics                                                    (* docs *)
+   4. Generics
    ========================================================================= *)
 
 generic_params  ::= "<" generic_param ( "," generic_param )* [ "," ] ">"
@@ -274,7 +265,7 @@ turbofish       ::= "::" generic_args
 
 annotation      ::= function_type
 
-(* Right-associative and curried, as in the generics post:
+(* Right-associative and curried (Typing rules page, K1):
        T -> T -> T   means   T -> (T -> T)                                *)
 function_type   ::= pointer_type [ "->" function_type ]
 
@@ -286,9 +277,9 @@ pointer_type    ::= [ "const" ] "*" pointer_type
    `const * *T` is a read-only pointer to a mutable pointer. *)
 
 array_type      ::= atom_type ( "[" expression "]" )*
-(* The size is required, so `T[]` is a syntax error. In layers 1–2 the size
-   must be an integer literal (Statics page, K13). That is a static check, so
-   constant expressions can be allowed later without a grammar change. *)
+(* The size is required, so `T[]` is a syntax error. The size must be a
+   constant expression of type usize (Typing rules page, K13 and K28). That
+   is a static check, not grammar. *)
 
 (* There are no literal types: a STRING is never a type. *)
 atom_type       ::= "(" annotation ")"
@@ -300,8 +291,6 @@ atom_type       ::= "(" annotation ")"
 type_name       ::= IDENTIFIER [ generic_args ] ( "::" IDENTIFIER [ generic_args ] )*
 (* `a::b` type paths are decided (2026-12-19). A path names a type in a
    module (`geom::Point`, Modules page, U6 and U7) or an associated type.
-   The parser does not accept them yet (PARSER_CONFORMANCE.md in the Zaban
-   repository).                                                 (* docs *)
    `I::Item` names an associated type, and
    `Iterator<Count>::Item` is the explicit form (R19), which is why each
    segment may carry arguments. *)
@@ -310,7 +299,7 @@ struct_type     ::= "struct" [ generic_params ] "{" [ field_list ] "}"
 field_list      ::= field ( "," field )* [ "," ]
 field           ::= [ "private" ] IDENTIFIER ":" annotation [ "=" expression ]
 (* A field is as visible as its type; `private` keeps it inside the
-   module (U12, decided 2026-12-19).                            (* docs *) *)
+   module (U12, decided 2026-12-19). *)
 (* The "=" initializer gives a default value for the field. An omitted field
    in a literal uses only this default. S3, L8, S4, and L9 do not fill it.
    An enum or vari field has no implicit default (OC8). *)
@@ -337,15 +326,16 @@ payload_slot    ::= [ IDENTIFIER ":" ] annotation
    before the colon is a label, not a field, which is why
    `Some(value: T)` is called `Some(x)`. A case with neither payload is a
    unit case. `vari<T>` stays: `option` and `result` are generic variants.
-   From the generics post, with a positional case:
+   With a positional case:
        type color = vari<T = i32> : i32 {
            Red = 0xff0000,
            RGB(T, T, T),
        };                                                                  *)
 
 (* Ownership: mutability is expressed with `let const` and `const *T`, and
-   borrowing is checked by the statics (Statics page, rules M1–M5 and B1–B5).
-   Syntax for lifetimes and moves, if any, is still undecided. *)
+   borrowing is checked by the statics (Statics page, rules M1–M7 and B1–B5).
+   There is no syntax for lifetimes or moves: borrows are inferred (F1) and
+   moves are implicit (O1). *)
 
 
 (* =========================================================================
@@ -354,11 +344,11 @@ payload_slot    ::= [ IDENTIFIER ":" ] annotation
 
 param_list      ::= param ( "," param )* [ "," ]
 param           ::= ( IDENTIFIER | "self" ) [ ":" annotation ]
+                  | ".." IDENTIFIER                        (* variadic *)
 (* `self` is legal as a parameter only when R8 says so: the first parameter
    of a trait signature and of the matching enforce function. Elsewhere it
    is a static error. The call `t.add(b)` is member access plus a call
    (postfix "." and "("); R8 decides when that member is the receiver. *)
-                  | ".." IDENTIFIER                        (* variadic *)
 (* The annotation is optional so that types can be inferred. There are no
    default values: functions are curried, so `f(x)` is always partial
    application (Statics page, K1). The variadic form is reserved for FFI and
@@ -431,7 +421,7 @@ postfix_op      ::= "++" | "--"
                   | "[" expression "]"                    (* index *)
                   | "." IDENTIFIER                        (* member *)
                   | "::" IDENTIFIER                       (* path: N::C, Trait::method (R11), Type::from (R12) *)
-                  | turbofish                             (* docs *)
+                  | turbofish
 arg_list        ::= expression ( "," expression )* [ "," ]
 
 primary         ::= literal
@@ -472,8 +462,9 @@ function_expr   ::= "func" [ generic_params ] "(" [ param_list ] ")"
      short form:  if a => s; [ else => s; ] endif
      full form:   if [ h1, h2, ... ] when ... => s; ( when ... )* [ else ... ] endif
 
-   `else` is optional in both forms. See the Zaban AST README for the meaning of
-   headers, `when all`, half-conditions and function conditions.
+   `else` is optional in both forms. The meaning of headers, `when all`,
+   half-conditions and function conditions is on the Dynamics page
+   ("Conditions" and "if and loop").
    ========================================================================= *)
 
 if_expr         ::= "if"   conditional_body "endif"
@@ -484,7 +475,7 @@ conditional_body ::= short_form | full_form
 short_form      ::= expression [ "is" pattern ] "=>" statement [ else_clause ]
 (* With `is`, the body runs only if the value matches, and the pattern's
    bindings are in scope in the body:
-       if find(xs, k) is Some(i) => use(i); else => miss(); endif;
+       if find(xs, k) is Some(i) => print(i); else => miss(); endif;
        loop it.next() is Some(x) => push(x); endloop;                    *)
 
 full_form       ::= [ header_list ] ( when_clause )+ [ else_clause ]
@@ -511,16 +502,14 @@ half_condition  ::= comparison_op bit_or
    it, like a half-condition. `e is p` matches an explicit value and
    consumes nothing. Bindings are visible in that when clause's body:
        if r
-           when is Ok(v)  => use(v);
+           when is Ok(v)  => print(v);
            when is Err(e) => log(e);
        endif;                                                             *)
 pattern_condition ::= "is" pattern
 
 (* `[] f`        passes all headers to f
    `[e1, e2] f`  passes exactly e1, e2 to f
-   Either form may compare the call result:  when [] add == 24 => ...
-   The parenthesized index form `(0, 2) f` from older docs is removed
-   because `(` already starts a grouped condition. *)
+   Either form may compare the call result:  when [] add == 24 => ... *)
 function_condition ::= "[" [ expression ( "," expression )* ] "]" IDENTIFIER
                        [ comparison_op bit_or ]
 
@@ -558,15 +547,13 @@ literal_pattern ::= [ "-" ] NUMERIC | STRING | CHAR | "true" | "false" | "null"
 
 
 (* =========================================================================
-   9. Reserved for macros (Racket-style)                        (* docs *)
+   9. Reserved for macros (Racket-style)
    =========================================================================
    The reservation is decided (2026-12-19). The macro design itself is
    deferred: hygiene, what a macro may expand to, and how macros cross
    modules are not specified. Constraints this grammar keeps so macros can
    be added later without breaking changes:
      - The `@`, `@@` and `@:` tokens are reserved for meta and macro forms.
-       The AST already has a MetaStatement node, and the generics post uses
-       `@:op`.
      - Every AST node carries a source range. Hygiene will also need each
        identifier to carry lexical context (scope sets), which belongs in
        the AST, not the grammar.

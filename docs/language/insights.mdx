@@ -47,8 +47,29 @@ explains the reasoning behind them.
   parser free of semantic rules.
 - **Longest-match lexing has traps.** Because `?&`, `?|`, `?!` and `!!` are
   single tokens, `x?&&y` lexes as `?&` `&`, and `!!flag` lexes as one token.
-  Deleting the unused reserved tokens is the cheapest fix (item L3 in
-  [parser conformance list](https://github.com/zii-lang/zaban/blob/main/include/Z/Zaban/Langs/ZLang/PARSER_CONFORMANCE.md)).
+  Deleting the unused reserved tokens is the cheapest fix.
+
+## Implementing the parser
+
+*2026-12-22*
+
+- **D-b needs no second pass.** For `when (a + 1) == 2`, the parser finishes
+  the group first and then hands it to the expression parser as an operand
+  that is already parsed. Re-parsing nested groups would double the work at
+  each level. Handing the group over keeps parsing linear.
+- **Splitting a token also means joining again.** `x?&&y` lexes as `?&` and
+  `&`. Taking off the `?` leaves `&` and `&`, which must become `&&`. The rest
+  goes through the lexer's own merge table, so there is one source of truth for
+  what counts as an operator.
+- **Sentinels make error recovery easier.** A parser that counts open braces
+  and open `if`/`loop` keywords knows whether a `;` ends the broken statement
+  or only a statement inside its body.
+- **A keyword is only a safe place to resume with the token after it.**
+  In `let type = 1;` the word `type` starts nothing. Resuming there would turn
+  one mistake into two errors, so the parser also checks that a name follows.
+- **Test a split by comparing it with no split.** Lexing a source in pieces has
+  one correct answer: what a single scan gives. Trying every cut point needs no
+  hand-written expected values, and it found cases nobody had listed.
 
 ## Error handling
 
@@ -359,7 +380,7 @@ Reading list, roughly in order:
 
 - **"Inference rule" is a notation, not a phase.** Premises above a line and a
   conclusion below are used for typing rules (`Γ ⊢ e : τ`, in [Statics](./statics.mdx))
-  and for evaluation rules (`e ⟶ e′` or `e ⇓ v`, in `DYNAMICS.md`). The
+  and for evaluation rules (`e ⟶ e′` or `e ⇓ v`, in [Dynamics](./dynamics.mdx)). The
   judgment a rule concludes decides which file it belongs in.
 - **"Type inference" and "inference rules" share a word, not a meaning.** The
   typing rules say which types are *correct*. Type inference is an algorithm
@@ -367,7 +388,7 @@ Reading list, roughly in order:
   `u32`. Both belong to the statics, but they should be separate parts.
 - **Safety connects both files, so it gets its own.** "If the typing rules
   accept e, the evaluation rules never get stuck on e" refers to both sets of
-  rules. That is why `SAFETY.md` sits next to [Statics](./statics.mdx) and `DYNAMICS.md`
+  rules. That is why [Safety](./safety.mdx) sits next to [Statics](./statics.mdx) and [Dynamics](./dynamics.mdx)
   instead of inside either.
 
 ## Layering the statics
@@ -596,3 +617,18 @@ Reading list, roughly in order:
 - **Lean's advantage is being executable.** The same Lean model can run as a
   reference interpreter and type checker, so compiler tests can compare
   against something that has been proven correct.
+
+## Keeping the pages consistent
+
+*2026-12-26*
+
+- **Summaries go stale, rule tables do not.** The rules were replaced in place
+  as decisions changed, but the paragraphs that summarized them were not
+  updated. The `Show` list on Error handling still left out `f32`, and the
+  landing page still said layer 4 had no proof. A page that points to a rule
+  by name stays correct when the rule changes. A page that copies the rule's
+  content does not.
+- **Implementation status does not belong in the spec.** The grammar's
+  `(* docs *)` tags recorded what the parser did not handle yet. Once the
+  parser handled every production, every tag was wrong. The
+  grammar now only says what the language is.

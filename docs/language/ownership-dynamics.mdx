@@ -283,7 +283,7 @@ String::from(str at π) ⇓ val(struct(data = ptr(h[0]), len = n, cap = n)) ⊣ 
 
 `String::from` of an empty `str` yields `empty(String)` and allocates
 nothing. An intrinsic that reads the bytes of a `str` or a `String` (`Show`,
-a string pattern, `Eq` once it exists) reads `data[0]` to `data[len−1]`. Those
+a string pattern, `Eq` and `Ord` (R23, R24)) reads `data[0]` to `data[len−1]`. Those
 reads stay inside the buffer because of one invariant, `len ≤ cap` and
 `data` points to a live array of `cap` bytes. Only S9 makes that invariant
 hold. Without S9, a program could write `s.len = 1000;` and then make a view

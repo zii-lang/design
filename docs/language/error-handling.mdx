@@ -41,12 +41,12 @@ specially. `value` and `error` are positional labels (K20). The call stays
 ```z
 // full form against a header
 if parse(s)
-    when is Ok(v)  => use(v);
+    when is Ok(v)  => print(v);
     when is Err(e) => log(e);
 endif;
 
 // short form, like Rust's `if let`
-if find(xs, k) is Some(i) => use(i); else => miss(); endif;
+if find(xs, k) is Some(i) => print(i); else => miss(); endif;
 
 // loop, like Rust's `while let`
 loop it.next() is Some(x) => push(x); endloop;
@@ -94,7 +94,9 @@ Restrictions for the first version:
 `?` returns the `Err`. `!!` ends the process. `boom` enforces the prelude
 trait `Show`, which `!!` requires (EC6). The prelude declares it as
 `trait Show<T> { show: func(self: const *T) : String; };`, so the program does
-not declare it again.
+not declare it again. The prelude enforces `Show` for every number, `bool`,
+`char`, `String` and `str`, and for `option`, `result` and arrays whose parts
+enforce it ([Statics](./statics.mdx), "Traits"). Pointers have none.
 
 ```z
 type boom = struct {
@@ -133,7 +135,7 @@ is `"negative"`. `Drop` does not run.
 ## Panic and safety
 
 Panic is a terminal state, `panic(msg)`. It ends the process (EC5). `Drop` does not run. It is not a stuck state. The safety
-argument is in [Safety](./safety.mdx). The intended theorem reads:
+argument is in [Safety](./safety.mdx). The theorem reads:
 
 > If ⊢ e : τ, then e is a value, or e steps, or e is `panic`.
 
@@ -142,14 +144,3 @@ an out-of-bounds index and a null dereference are panic in
 [Dynamics](./dynamics.mdx) (EC2, decided 2026-12-12). `e?` is a `return` outcome in that
 big-step judgment. The small-step form with one frame per call is the same
 relation split into single steps.
-
-## Resolved
-
-Resolved 2026-12-14: `Err(x)!!` prints `x`. The abort message is the `String`
-from `Show.show` of `x`, and `E` must enforce `Show` (EC6). `None!!` has no
-payload. The prelude enforces `Show` for every integer width, `bool`, `char`,
-`String`, and `str` (decided 2026-12-14). The function text is written with
-the prelude. `f32`, `f64`, and pointers are not in that set.
-
-Resolved 2026-11-29: the value of `if`/`loop` expressions (see [Statics](./statics.mdx),
-"Values of statements") and which types may hold `null` (pointer types only).

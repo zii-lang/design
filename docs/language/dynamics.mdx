@@ -293,7 +293,7 @@ struct. A use of one of those, before a value is specified, is rejected
 `let` of the same name hides the old location (K5). The old location is not
 overwritten.
 
-`type`, `trait`, `enforce` and `label ℓ:` yield unit and do not change the
+`type`, `trait`, `enforce`, `use` and `label ℓ:` yield unit and do not change the
 store. A label records its position for `goto`.
 
 ```
@@ -374,8 +374,8 @@ or ends in `ret`, panic, an outer `break` or `continue`, or `goto`.
 `label ℓ:` immediately before a loop makes `break ℓ` and `continue ℓ` name
 that loop (K11). Without a label, they name the innermost loop.
 
-The short form is sugar. `if e => s else => s2 endif` is the full form with
-one ordinary clause `when e` and that `else`. `if e is p => s endif` is the
+The short form is sugar. `if e => s; else => s2; endif` is the full form with
+one ordinary clause `when e` and that `else`. `if e is p => s; endif` is the
 full form with `when e is p`. The same readings apply to `loop`.
 
 ## Patterns
@@ -419,7 +419,7 @@ function. `x` is the error value that was inside `Err`.
 
 `??` evaluates the right operand only for `None` and `Err`. The result is the
 inner value of `Some` or `Ok`, or else the value of the right operand. The
-`Err` payload is discarded. Layer 4 is what will drop it (OC11).
+`Err` payload is discarded. Layer 4 drops it (OC11).
 
 `!!` yields the inner value of `Some` or `Ok`. `None!!` is panic with no
 payload. `Err(x)!!` calls `Show.show` on `x` and aborts with that `String`

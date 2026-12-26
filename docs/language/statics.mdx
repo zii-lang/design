@@ -82,19 +82,19 @@ a new token.
 | Type | Meaning |
 |------|---------|
 | `char` | One byte of UTF-8 text. It has the same representation as `u8`, but it is a distinct type, so converting between the two must be explicit. A non-ASCII character takes several `char`s. Unicode-aware iteration belongs in the library. |
-| `str` | A non-owning view of UTF-8 text: `{ data : *char, len : usize }`. It never frees or grows its buffer. Placeholder name. |
+| `str` | A non-owning view of UTF-8 text: `{ data : const *char, len : usize }` (S8). It never frees or grows its buffer. |
 | `String` | Owned, growable UTF-8 text on the heap: `{ data : *char, len : usize, cap : usize }`. `len` and `cap` count bytes. |
 
 ```z
 type str = struct {
-    data : const *char,   // S8
-    len  : usize,
+    private data : const *char,   // S8
+    private len  : usize,         // private: S9
 };
 
 type String = struct {
-    data : *char,
-    len  : usize,
-    cap  : usize,
+    private data : *char,
+    private len  : usize,
+    private cap  : usize,
 };
 ```
 
@@ -113,12 +113,12 @@ or an array whose element has an empty value (S5).
 | S6 | `let v : str;` has no default. A pointer has none either. A use before a value is specified is a compile error. `let p : *T;` is not `null`. Decided 2026-12-13 (OC10). |
 | S7 | The owned heap collections are the prelude types `String` and, once the prelude declares it, its list type. No other type is one. A user type that enforces `Drop` and owns a buffer is not one, so S3 does not apply to it. **decided** 2026-12-16, derived from OC5, which names only `String` and a list of `T`. No list type is declared yet. |
 | S8 | The `data` field of `str` is `const *char`, not `*char`. A view never writes its bytes, and a string literal's bytes are read-only (S1). With `*char`, `*>v.data = 'x'` would type-check and write read-only memory. **decided** 2026-12-16, derived from S1 and the meaning of a view. |
-| S9 | **The fields of `str` and `String` are `private`.** The prelude declares `data`, `len` and `cap` as `private` fields ([Modules](./modules.mdx), U12). So user source cannot read, write or take `&>` of them, and cannot build either type with a struct literal. Prelude source can. Length and bytes come from prelude functions. Without this rule, `s.len = 1000;` followed by a view of `s` reads past the buffer, and `str \{ data = &>c, len = 5 \}` makes a view of 5 bytes that holds one. `let p = s.data; let _ = s;` also leaves a pointer into a freed buffer, and that pointer holds no loan. **decided** 2026-12-19, derived from B5 and the string invariant in [Dynamics of ownership](./ownership-dynamics.mdx) (EC15). |
+| S9 | **The fields of `str` and `String` are `private`.** The prelude declares `data`, `len` and `cap` as `private` fields ([Modules](./modules.mdx), U12). So user source cannot read, write or take `&>` of them, and cannot build either type with a struct literal. Prelude source can. Length and bytes come from prelude functions. Without this rule, `s.len = 1000;` followed by a view of `s` reads past the buffer, and `str { data: &>c, len: 5 }` makes a view of 5 bytes that holds one. `let p = s.data; let _ = s;` also leaves a pointer into a freed buffer, and that pointer holds no loan. **decided** 2026-12-19, derived from B5 and the string invariant in [Dynamics of ownership](./ownership-dynamics.mdx) (EC15). |
 
 A `String` is built from a `str` through a library function that copies the
 text, so no implicit conversion is needed. R20 (decided 2026-12-16) makes that
-function `enforce From<str> for String`, called as `String::from`. `data` is `const *char` (S8). Pointers use the normal pointer
-type (`*String`, `*str`).
+function `enforce From<str> for String`, called as `String::from`. Pointers
+use the normal pointer type (`*String`, `*str`).
 
 ## Mutability, pointers and views (decided 2026-12-05)
 
@@ -263,7 +263,7 @@ around it. A value it needs is passed in as a parameter.
 |------|-----------|
 | C1 | **A `func` captures nothing.** Its body sees its own parameters, its own locals, and the module-level names in C2. It does not see the locals of an enclosing function or block. Naming one is an error. Pass the value as a parameter instead. **decided** 2026-12-19. |
 | C2 | **Module-level functions are visible in every body.** A body may name any module-level function (a module-level `let x = func…`, K7), including its own name, so recursion works. That includes the functions of the other files of its module (U3) and the `pub` functions a `use` brings in (U6). A constant (U22) is visible in every body too: it holds no state, so it is what C2's limit allows. Types, traits and `enforce` blocks stay visible as before. A module-level `let` that is not a function is not visible inside a body. Without this limit, a module-level `String` would be global state that any function could move or modify. A local `let f = func…` cannot name itself, so a recursive function is written at module level. **decided** 2026-12-19, derived from C1 and K7. |
-| C3 | **Sharing goes through a pointer parameter.** `let bump = func(p: *i32) \{ *>p += 1; \}; bump(&>n);` modifies `n`. The call borrows `n` as any call does (M5, F1). **decided** 2026-12-19, derived from C1. |
+| C3 | **Sharing goes through a pointer parameter.** `let bump = func(p: *i32) { *>p += 1; }; bump(&>n);` modifies `n`. The call borrows `n` as any call does (M5, F1). **decided** 2026-12-19, derived from C1. |
 | C4 | **A function value owns nothing.** It holds no captures (C1), and a stored partial application holds only `Copy` arguments (C7). Dropping it does nothing. A function value that stored a pointer argument is a borrowing value that holds that pointer's loans (D1). **decided** 2026-12-19, derived from C1 and C7. |
 | C5 | **A function type enforces `Copy`.** A function value is copied, never moved, so `f()` leaves `f` usable and `f` can be called again. This follows from C4: there is nothing in a function value that a copy could duplicate. **decided** 2026-12-19, derived from C4 and R6. |
 | C7 | **A stored partial application holds only `Copy` arguments.** `f(a)` that is not applied to its remaining arguments in the same expression stores `a` in the resulting function value. That is allowed only when `a`'s type enforces `Copy`. `f(a, b)` and `f(a)(b)` in one expression may pass any argument: they are one call. To keep an owned argument for later, keep the value itself and pass it when making the call, or store a pointer to it. **decided** 2026-12-19. Without it, `let g = f(s); g(1); g(2);` would move `s` into the body twice. |
@@ -298,9 +298,9 @@ let c = Color::Red { a: 1, b: 2 };
 let y = Color::Yellow(7);
 
 if c
-    when is Color::Red { a, b } => use(a, b);
+    when is Color::Red { a, b } => print(a + b);
     when is Color::Blue         => other();
-    when is Color::Yellow(n)    => use(n);
+    when is Color::Yellow(n)    => print(n);
 endif;
 ```
 
@@ -319,7 +319,7 @@ Decided 2026-12-05: ZLang gets a trait system. It must cover at least:
 | `Drop` | Extra cleanup when a value is dropped (O3, R7), such as closing a file. |
 | operators | One prelude trait per operator (R9). `a + b` means `a.add(b)` when the type enforces `Add`. |
 | bounds | Constraints on generic parameters, `func<T : Clone>(...)` (grammar §4). |
-| conversions | Widening only, `i32::from(a)` (R12). There is no cast syntax (decided 2026-12-05). Lossy conversions are not provided. |
+| conversions | The `From` trait (R20): widening between numbers, `i32::from(a)` (R12), and `String::from` (R14). There is no cast syntax (decided 2026-12-05). Lossy conversions are not provided. |
 
 **Decided 2026-12-07.** A trait lists function signatures, and may declare
 associated types (R18), over one or more type parameters (R17). An `enforce`
@@ -342,7 +342,7 @@ grammar is §3.
 | R10 | `T : A + B` demands every trait in the list. The body may use an operation only when the list includes the trait that provides it. Order does not matter, and a repeated name changes nothing. One monomorphized copy is emitted per concrete type (R3). `+` in this position is the separator, not `Add`. The same list is allowed on any `generic_params` (a function, a struct, a vari, an `enforce`). An enum has no type parameters (K12). It is not allowed on `trait_params` (R1). |
 | R11 | Defining the same method name on two traits is legal. The error is at the call. `t.name(args)` is an error when more than one enforced trait of `t`'s type has that method. The explicit call is `Name::name(receiver, args)`, and the receiver is written the way R8 would pass `t`: the value itself for `self: T`, and `&>t` for `self: *T` or `self: const *T` (M3, M4). One matching trait keeps the short call. A field of that name still wins on `t.name` (R8). The path form reaches the trait anyway. |
 | R12 | A widening conversion is a prelude `enforce` of `From<S>` (R20) for one pair in the table below, as an intrinsic. A pair is present only where every source value fits in the destination. `Dest::from(src)` chooses the `enforce` by the argument's type (T-From). `From::from(src)` with an expected type is the same call (R11). There is no cast. Lossy conversions are not provided. |
-| R13 | Widening rows for `usize` and `isize`, assuming the target's pointer is 32 or 64 bits wide: `From<u8>`, `From<u16>` and `From<u32>` for `usize`. `From<i8>`, `From<i16>` and `From<i32>` for `isize`. `From<usize>` for `u64`, and `From<isize>` for `i64`. Without them, indexing (P-Index takes `usize`) cannot use a computed `u32`, and `String.len` cannot be compared with any other integer. A 16-bit target would need these rows removed. Conversions between integers and floats stay absent. Decided 2026-12-16. |
+| R13 | Widening rows for `usize` and `isize`, assuming the target's pointer is 32 or 64 bits wide: `From<u8>`, `From<u16>` and `From<u32>` for `usize`. `From<i8>`, `From<i16>` and `From<i32>` for `isize`. `From<usize>` for `u64`, and `From<isize>` for `i64`. Without them, indexing (P-Index takes `usize`) cannot use a computed `u32`, and a string's length, a `usize`, cannot be compared with any other integer. A 16-bit target would need these rows removed. Conversions between integers and floats stay absent. Decided 2026-12-16. |
 | R14 | The prelude enforces `From<str> for String` (R20), with a body that copies the bytes. `String::from("hi")` is T-From with source `str`. It allocates and is not a widening, so it is not in the R12 table. Decided 2026-12-16. |
 | R15 | `View<T>` is a prelude trait, `view: func(self: const *T) : str`. The prelude enforces it for `String` and `str`. `s.view()` is T-Method. The result borrows `s` (F1). Decided 2026-12-16. |
 | R16 | The prelude traits (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, and the operator traits) are declared in Z source in the language prelude. Every module sees them, and any module may enforce them for the types it declares (R4, Orphan-Type). Only intrinsic bodies, such as `Add` for `i32`, are not Z source. Decided 2026-12-16. |
@@ -561,15 +561,15 @@ types that every `enforce` must define.
 
 | Rule | Statement |
 |------|-----------|
-| R17 | **Several parameters.** `trait Q<T, A₁, …, Aₖ>` declares a trait with k ≥ 0 extra parameters. The first parameter is the type after `for`. The others are written after the trait name, in an `enforce` (`enforce From<u8> for i32`) and in a bound (`T : From<u8>`). No parameter has a bound (R1). The orphan check is unchanged: the module declares the trait or the type after `for` (R4). Overlap compares the whole list (R5), so `From<u8> for i32` and `From<u16> for i32` do not overlap. A method call chooses the `enforce` from the receiver's type and the argument types. When two `enforce` blocks of the same trait both fit, the call is ambiguous, and the explicit form is `Q::<σ, ρ̄>::m(…)`. Decided 2026-12-16. |
+| R17 | **Several parameters.** `trait Q<T, A₁, …, Aₖ>` declares a trait with k ≥ 0 extra parameters. The first parameter is the type after `for`. The others are written after the trait name, in an `enforce` (`enforce From<u8> for i32`) and in a bound (`T : From<u8>`). No parameter has a bound (R1). The orphan check is unchanged: the package declares the trait or the type after `for` (R4). Overlap compares the whole list (R5), so `From<u8> for i32` and `From<u16> for i32` do not overlap. A method call chooses the `enforce` from the receiver's type and the argument types. When two `enforce` blocks of the same trait both fit, the call is ambiguous, and the explicit form is `Q::<σ, ρ̄>::m(…)`. Decided 2026-12-16. |
 | R18 | **Associated types.** A trait body may declare `type Name;`. Every `enforce` of that trait defines it exactly once, `type Name = annotation;`, together with the methods (R2). A missing or extra definition is an error, as a missing method is. Inside the trait and the `enforce`, the bare `Name` means that type for the type being enforced. An associated type has no parameters of its own and no default. Its definition may use the `enforce` block's own parameters: `enforce<T> Iterator for ListIter<T> { type Item = T; … }`. Decided 2026-12-16. |
 | R19 | **Naming an associated type.** Outside the trait, `σ::Name` names it for a type σ that satisfies the trait: `I::Item` under `I : Iterator`, or `Count::Item`, which is `u32` below. For a concrete σ it is the type that the one matching `enforce` defines (R5 leaves one). For a type variable it is an abstract type, equal only to itself, about which nothing else is known unless R22 gives a bound. When two traits of σ declare the same name, or one trait is satisfied at two parameter lists, `σ::Name` is an error, as in R11. The explicit form is `Q<σ, ρ̄>::Name`. **decided** 2026-12-16, derived from R11 and R18. |
 | R20 | **Conversions are one trait.** `trait From<T, S> { from: func(x: S) : T; };`. The R12 pairs are prelude `enforce` blocks of that trait: `enforce From<u8> for i32`, and so on, still only where every value fits. `i32::from(a)` chooses the `enforce` by the argument's type (T-From). The prelude also enforces `From<str> for String` (R14). A user may enforce `From<S> for MyType` for any `S`, because `MyType` is local (R4). `enforce From<MyType> for i32` is rejected outside the prelude: neither `From` nor `i32` is local. **decided** 2026-12-16, derived from R12, R14 and R17. |
-| R21 | **`Iterator`.** `trait Iterator<T> { type Item; next: func(self: *T) : option<Item>; };` is a prelude trait (R16). `loop it.next() is Some(x) => … endloop;` drives it. **decided** 2026-12-16, derived from R16 and R18. |
+| R21 | **`Iterator`.** `trait Iterator<T> { type Item; next: func(self: *T) : option<Item>; };` is a prelude trait (R16). `loop it.next() is Some(x) => …; endloop;` drives it. **decided** 2026-12-16, derived from R16 and R18. |
 | R22 | **A bound on an associated type.** `type Item : Show;` in the trait makes every `enforce` define `Item` as a type that satisfies `Show`, and gives a generic body the fact `I::Item : Show`. The same bound list as R10. Decided 2026-12-16. |
 | R23 | **`Eq` for `str` and `String` compares bytes.** The prelude enforces `Eq` for both. Two strings are equal when they have the same `len` and the same byte at every position. There is no Unicode normalization, because a `char` is a byte (S2). A string pattern already compares the same way (EC7). Each type compares only with itself (R9), so with `s : String`, `s == "hi"` is a type error, and the comparison is written `s.view() == "hi"`. **decided** 2026-12-21. |
 | R24 | **`Ord` for `str` and `String` is byte order.** The prelude enforces `Ord` for both. The first byte that differs decides, compared as an unsigned number. When one string runs out first, it is the smaller: `"ab" < "abc"`, and `""` is smaller than every other string. So `"apple" < "apricot"`, `"Zebra" < "apple"` (every uppercase ASCII letter before every lowercase one), and `"z" < "é"`. For UTF-8 this is the order of Unicode code points. An order that follows a human language belongs in a library. **decided** 2026-12-21. |
-| R25 | **`option` and `result` are not compared.** The prelude enforces neither `Eq` nor `Ord` for `option<T>` or `result<T, E>`, and R4 keeps any other package from doing it. The payload is taken out and compared instead: `if a is Some(x) and x == 3 => … endif;`, or a literal pattern, `if a is Some(3) => … endif;`, which already compares the payload (patterns in [Dynamics](./dynamics.mdx)). A `result` is matched into `Ok` and `Err` the same way. **decided** 2026-12-21. |
+| R25 | **`option` and `result` are not compared.** The prelude enforces neither `Eq` nor `Ord` for `option<T>` or `result<T, E>`, and R4 keeps any other package from doing it. The payload is taken out and compared instead: `if a when is Some(x) and x == 3 => …; endif;`, or a literal pattern, `if a is Some(3) => …; endif;`, which already compares the payload (patterns in [Dynamics](./dynamics.mdx)). A `result` is matched into `Ok` and `Err` the same way. **decided** 2026-12-21. |
 | R26 | **Arrays compare element by element.** The prelude enforces `Eq` for `T[n]` when `T` enforces `Eq`: two arrays are equal when every element is (`[1, 2] == [1, 2]`). It enforces `Ord` for `T[n]` when `T` enforces `Ord`: the first element that differs decides, as for strings (R24). Both arrays have the same `n`, because the type includes it. **decided** 2026-12-21. |
 
 ```z
@@ -619,7 +619,7 @@ no value, the result is unit.
 |------|-----------|------------|
 | V1 | `e;` | type of e |
 | V2 | `{ s1 … sn }` | type of sn; an empty block is unit. `let` bindings end at `}`. |
-| V3 | `let …;`, `type …;`, `trait …;`, `enforce …;`, `label x:` | unit |
+| V3 | `let …;`, `type …;`, `trait …;`, `enforce …;`, `use …;`, `label x:` | unit |
 | V4 | `return …;`, `break;`, `continue;`, `goto x;` | never |
 
 ### `if`

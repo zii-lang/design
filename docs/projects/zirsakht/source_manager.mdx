@@ -479,14 +479,27 @@ public:
   editor buffers and generated code. Every call creates a new source.
 - **Whole files are read at once.** Diagnostics and Mana need the text after
   lexing, so it cannot be thrown away in pieces.
-- **Sources are kept** until the manager is destroyed. A long-running tool that
-  adds a source for every edit will need `release`.
+- **Sources are kept** until the manager is destroyed.
 - **Adding sources is not thread-safe.** Reading a `SourceBuffer` is.
 
 `SourceErrorCode` and `SourceOrigin` have only the values that this version
 uses. The others come with the parts that need them.
 
 Zirsakht needs C++23 for `std::expected`.
+
+### Needed in Later Versions
+
+A compiler that runs once and exits can work without these two. A long-running
+tool, such as a language server, cannot:
+
+- **`release`.** Every `add_memory` call keeps its text, so a tool that adds a
+  source for each edit uses more and more memory. `release(id)` drops the
+  manager's reference to the buffer. The id is not reused, and a buffer that
+  someone still holds stays valid. This is part of Phase 3.
+- **Change tracking.** `load_file` returns the first contents even when the file
+  has changed on disk. `has_changed`, `invalidate` and `collect_changes` let a
+  tool find such files and load them again. `SourceMetadata::last_modified` is
+  already recorded for this. This is Phase 5.
 
 ## Implementation Tracking
 

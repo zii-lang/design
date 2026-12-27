@@ -8,7 +8,8 @@ checked program, and what each project hands to the next. The language rules
 it cites (U1, K7, …) are in the [language pages](../language/index.mdx).
 
 Status: the ownership table and the principles were decided on 2026-12-27.
-The C++ sketches are **proposed**.
+The types that Zirsakht and Zaban hand over are implemented. The rest is
+**proposed**.
 
 ## Projects
 
@@ -81,10 +82,8 @@ Change tracking, memory mapping and loading strategies can come later.
 
 ### Zaban to Mana
 
-Today `ZParser::parse()` returns a vector of nodes. `Identifier`, and numeric,
-string and `char` literals, do not store their text. It has to be read from
-the source at the node's offsets, and nothing records which source that is.
-Zaban therefore returns the tree together with its source:
+`parse_file` returns a file's tree together with its source. The nodes do not
+store names or the spelling of literals, so a reader gets them with `text_of`:
 
 ```cpp
 namespace Z::Zaban::Langs::ZLang {
@@ -117,7 +116,7 @@ namespace Z::Zaban::Langs::ZLang {
         bool has_errors() const noexcept;
     };
 
-    /// Runs the lexer, the preprocessor and the parser.
+    /// Runs the lexer, the preprocessor and the parser, also after errors.
     [[nodiscard]]
     ParsedFile parse_file(SourceId source,
                           std::shared_ptr<const SourceBuffer> text,
@@ -128,9 +127,11 @@ namespace Z::Zaban::Langs::ZLang {
 `config` holds the values that `#if` tests. They describe the target and come
 from the driver.
 
-Mana only reads the tree, so the AST getters also have to work on `const`
-nodes. Some do not today, such as `CallAccessExpression::get_arg_at` and
-`Literal::get_value`.
+`diagnostics` holds the errors of all three stages, in source order. A parser
+error in the same place as a lexer error is left out, so an invalid character
+is reported once.
+
+Mana only reads the tree, so the AST getters are `const`.
 
 `text_of` is correct as long as every identifier comes from the file. Macros
 are reserved but not designed. A macro that creates names will need another
@@ -170,14 +171,13 @@ The compiler does not write `.zi` files. A generated one would only repeat the
 
 ## Order of work
 
-1. Zirsakht: the small Source Manager above.
-2. Zaban: `ParsedFile`, `parse_file` and `const` getters.
+1. Zirsakht: the small Source Manager above. Done.
+2. Zaban: `ParsedFile`, `parse_file` and `const` getters. Done.
 3. Mana: a single `main.z` first. Its input is a list of modules from the
    start, so adding imports does not change its API.
 
-Each repository should pin the commit of the ones it depends on. Zaban
-fetches Zirsakht from `main` today, so a change there can break a Zaban build
-that worked the day before.
+The repositories change together, so each one builds against the `main` branch
+of the ones it depends on.
 
 ## Open questions
 

@@ -24,6 +24,8 @@ The Source Manager is responsible for the following areas:
 
 - **Source Metadata Management:** Maintaining and providing relevant information about sources, such as their paths, sizes, and other file attributes.
 
+- **Source Positions:** Converting an offset in a source to a line and a column, so that diagnostics and tools can point to a place in the text.
+
 - **Source Change Detection:** Identifying changes to source files after they have been acquired. The Source Manager should be able to determine whether previously acquired source contents are still valid or have become outdated. This responsibility is particularly relevant for long-running compiler processes, source invalidation, and future incremental compilation support.
 
 - **Source Invalidation:** Ensuring that sources identified as changed or outdated can be marked as invalid, preventing compiler components from unknowingly relying on stale source contents. Source invalidation should provide a foundation for future compilation dependency tracking and incremental recompilation.
@@ -77,6 +79,7 @@ Z/
         ├── Source.hpp
         ├── SourceId.hpp
         ├── SourceMetadata.hpp
+        ├── SourceBuffer.hpp
         ├── SourceStorage.hpp
         ├── SourceLoader.hpp
         ├── SourceProvider.hpp
@@ -184,6 +187,62 @@ public:
     bool valid() const noexcept;
 };
 ```
+
+### SourceBuffer
+
+Holds the contents of one source and converts offsets to positions.
+
+```cpp
+struct SourcePosition {
+    std::size_t line;    // from 1
+    std::size_t column;  // from 1, counted in bytes
+};
+
+class SourceBuffer {
+public:
+    [[nodiscard]]
+    static std::shared_ptr<const SourceBuffer> from_string(std::string text);
+
+    SourceBuffer(const SourceBuffer&) = delete;
+    SourceBuffer& operator=(const SourceBuffer&) = delete;
+
+    [[nodiscard]]
+    std::string_view text() const noexcept;
+
+    [[nodiscard]]
+    std::size_t line_count() const noexcept;
+
+    /// Empty when `offset` is greater than the size of the text.
+    [[nodiscard]]
+    std::optional<SourcePosition> position(std::size_t offset) const noexcept;
+
+    /// The text of a line, without its line ending. Empty when there is no
+    /// such line.
+    [[nodiscard]]
+    std::optional<std::string_view> line_text(std::size_t line) const noexcept;
+};
+```
+
+- **The contents never change.** A changed file gets a new buffer. Views into
+  the text stay valid for as long as the buffer is alive, so whoever keeps a
+  view also keeps the `shared_ptr`.
+- **Offsets are byte offsets** into `text()`, starting at 0. The text is stored
+  exactly as it was read, so they match the offsets that Zaban reports.
+- **The offset at the end of the text is valid.** An error such as "unexpected
+  end of file" points there.
+- **`\n`, `\r\n` and a `\r` alone each end a line,** as they do in Zaban's
+  lexer. The characters of a line ending belong to the line they end. An empty
+  text has one line, and a line ending at the end of the text is followed by
+  one last, empty line.
+- **Columns count bytes,** not characters. A tool that needs another unit, such
+  as the UTF-16 columns of the language server protocol, converts with
+  `line_text`.
+- **Line starts are found once, when the buffer is created.** `position` is
+  then a binary search, and a buffer can be read from several threads without a
+  lock.
+
+To print a location, a caller passes its `SourceId` to
+`SourceManager::get_contents`, then calls `position`.
 
 ### SourceProvider
 
@@ -383,6 +442,52 @@ public:
 };
 ```
 
+### First Version
+
+The rest of the compiler needs only a small part of this design to start. The
+first version of `SourceManager` has no providers, storage policies, loading
+options or change tracking:
+
+```cpp
+class SourceManager {
+public:
+    SourceManager() = default;
+
+    [[nodiscard]]
+    std::expected<SourceId, SourceError> load_file(
+        const std::filesystem::path& path
+    );
+
+    [[nodiscard]]
+    SourceId add_memory(std::string name, std::string text);
+
+    [[nodiscard]]
+    std::expected<
+        std::shared_ptr<const SourceBuffer>,
+        SourceError
+    > get_contents(SourceId id) const;
+
+    [[nodiscard]]
+    std::optional<SourceMetadata> get_metadata(SourceId id) const;
+};
+```
+
+- **`load_file` gives one id per file.** Loading a file again, also through
+  another path to it, returns the same id and the contents that were read the
+  first time.
+- **`add_memory` adds text that is not read from a file:** tests, unsaved
+  editor buffers and generated code. Every call creates a new source.
+- **Whole files are read at once.** Diagnostics and Mana need the text after
+  lexing, so it cannot be thrown away in pieces.
+- **Sources are kept** until the manager is destroyed. A long-running tool that
+  adds a source for every edit will need `release`.
+- **Adding sources is not thread-safe.** Reading a `SourceBuffer` is.
+
+`SourceErrorCode` and `SourceOrigin` have only the values that this version
+uses. The others come with the parts that need them.
+
+Zirsakht needs C++23 for `std::expected`.
+
 ## Implementation Tracking
 
 This section tracks the implementation progress of the Source Management subsystem. It provides an overview of completed, ongoing, and pending work across its components.
@@ -393,28 +498,30 @@ Implementation progress should follow the responsibilities and public API contra
 
 | Component | Status | Notes |
 |---|---|---|
-| `SourceError` | Not Started | Structured source-related errors. |
-| `SourceId` | Not Started | Source identification. |
-| `SourceMetadata` | Not Started | Source metadata representation. |
+| `SourceError` | Done for the first version | Structured source-related errors. |
+| `SourceId` | Done | Source identification. |
+| `SourceMetadata` | Done for the first version | Source metadata representation. |
+| `SourceBuffer` | Done | Source contents, and offset to line and column. |
 | `Source` | Not Started | Source representation. |
 | `SourceProvider` | Not Started | Source origin abstraction. |
 | `SourceStorage` | Not Started | Source content storage and retention. |
 | `SourceLoader` | Not Started | Source acquisition and loading policies. |
 | `SourceChangeTracker` | Not Started | Source change detection and invalidation. |
-| `SourceManager` | Not Started | Central source management interface. |
+| `SourceManager` | First version done | Central source management interface. See [First Version](#first-version). |
 
 ### Implementation Milestones
 
 #### Phase 1: Core Types
-- [ ] Implement `SourceError`.
-- [ ] Implement `SourceId`.
-- [ ] Implement `SourceMetadata`.
+- [x] Implement `SourceError`.
+- [x] Implement `SourceId`.
+- [x] Implement `SourceMetadata`.
 - [ ] Implement `Source`.
 - [ ] Add unit tests for core types.
 
 #### Phase 2: Source Acquisition
 - [ ] Define `SourceInput`.
-- [ ] Define `SourceBuffer`.
+- [x] Implement `SourceBuffer`.
+- [x] Test positions: each line ending, an empty text, the end of the text, and an offset past it.
 - [ ] Implement `SourceProvider`.
 - [ ] Implement filesystem source provider.
 - [ ] Implement `SourceLoader`.
@@ -457,6 +564,7 @@ The Source Management subsystem can be considered initially complete when:
 - Source acquisition works through the provider abstraction.
 - Source contents can be accessed through a consistent interface.
 - Source storage and resource lifecycle are managed correctly.
+- Offsets are converted to the correct line and column.
 - Source identities remain consistent throughout a compilation session.
 - Source-related failures are reported through structured errors.
 - Source changes can be detected and invalidated.

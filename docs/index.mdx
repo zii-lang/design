@@ -22,7 +22,7 @@ Describes the Z language itself: its [grammar](./language/grammar.mdx), its [typ
 
 ### Architecture
 
-Documents the overall architecture of Z, including the compiler, toolchain, shared infrastructure, and relationships between projects.
+Documents the overall architecture of Z, including the compiler, toolchain, shared infrastructure, and relationships between projects. Start with the [compilation pipeline](./architecture/compilation_pipeline.mdx).
 
 ### Project Designs
 
@@ -44,6 +44,7 @@ The Z ecosystem consists of multiple interconnected projects.
 |---|---|
 | [Zirsakht](https://github.com/zii-lang/zirsakht) | Shared infrastructure providing common facilities such as logging and source management. |
 | [Zaban](https://github.com/zii-lang/zaban) | Syntax library providing lexing, parsing, and AST infrastructure. |
+| [Mana](./projects/mana/semantic_analysis.mdx) | Semantic layer providing name resolution, type checking, and ownership checking. |
 | [Zolal](https://github.com/zii-lang/zolal) | Toolchain management, dependency management, and manifest processing. |
 | Z Compiler | The compiler responsible for translating Z programs into executable code. |
 

@@ -1,0 +1,418 @@
+---
+title: Semantic Analysis Design
+---
+
+## Intentions
+
+Mana is the semantic layer of Z. It takes the syntax trees that Zaban produces
+for a package and decides whether the package is a valid Z program. For a valid
+one it produces a typed form that the compiler can generate code from.
+
+The [language pages](../../language/index.mdx) are the source of truth for
+what Mana accepts. This page only says how Mana is built. If the two disagree,
+the language pages are right. How Mana fits with the other projects is in
+[Compilation Pipeline](../../architecture/compilation_pipeline.mdx).
+
+Status: the separate repository, the name, and the boundaries in
+[Scope](#scope) were decided on 2026-12-27. The rest of this page is
+**proposed**.
+
+## Responsibilities
+
+- **Declarations and scopes:** What each module declares, and which names each
+  file and block can see.
+- **Imports and visibility:** What `use` binds, and what `pub` and `private`
+  allow (U6–U14).
+- **Signatures:** Extracting each module's signature (U15) and checking it
+  against the module's `.zi` file (U16–U18).
+- **Constant expressions:** Evaluating them (K28), for array sizes and named
+  constants.
+- **Types:** Inference and checking for layers 1–3, with exhaustiveness.
+- **Ownership:** Moves, borrows and drops (layer 4).
+- **Diagnostics:** Structured errors and warnings with source locations.
+
+## Scope
+
+Mana does not:
+
+- open files or look for them. The driver passes parsed files.
+- read manifests or order packages. Zolal does.
+- group files into modules. The driver does.
+- parse. Zaban does.
+- print diagnostics. It returns them, and the driver prints them.
+- generate code.
+- make the specialized copies of generic functions (R3). Mana checks a generic
+  body once, against its bounds (R10, OC13), and records the type arguments of
+  each call. The compiler makes the copies from those, before it generates
+  code (decided 2026-12-27).
+
+## Implementation
+
+### Stages
+
+```text
+PackageInput
+   │
+   ▼
+Collect ──────> declarations, scopes, signatures       modules.mdx, phase 1
+   │
+   ▼
+Check ────────> typed tree                             modules.mdx, phase 2
+   │                                                   typing-rules.mdx
+   ▼
+Flow ─────────> control-flow graph, moves, drops       ownership.mdx
+   │
+   ▼
+CheckedPackage + diagnostics
+```
+
+**Collect** works on the whole package, because its modules may use each other
+(U5). It:
+
+1. declares every top-level name of every module (U3), and reports
+   duplicates;
+2. binds each file's `use` declarations (U6–U10);
+3. resolves the types written in declarations, and builds Θ and Ψ from
+   [Typing rules](../../language/typing-rules.mdx);
+4. checks well-formedness: WF-Size, and the trait rules R1, R2, R4, R5 and R6;
+5. extracts each module's signature and compares it with its `.zi`.
+
+No function body is inferred here, because every `pub` function writes its
+types (U14).
+
+Constants are the one kind of expression this stage needs. In
+`pub let f = func(a: i32[N]) : i32 { … };` the type depends on the value of
+`N`, which may be defined in another module. Constants are therefore checked
+and evaluated on demand, and each one is marked while it is being evaluated.
+Reaching a marked constant again is an error, since a constant defined through
+itself has no value.
+
+**Check** runs on each module separately, against its own declarations and the
+signatures of the modules it uses. It follows
+["Inference algorithm"](../../language/typing-rules.mdx#inference-algorithm):
+bidirectional checking with unification, solved per group of module-level
+functions that call each other, then defaults, then the checks that need final
+types (ranges, T-Neg's sign check, exhaustiveness).
+
+**Flow** runs on each function body after its types are final. It lowers the
+typed tree to the graph described in
+[Ownership](../../language/ownership.mdx#the-graph), then solves occupancies
+and loans on it. A body with type errors is skipped, because its moves and
+copies are not known.
+
+**R5 across packages** needs every package of the program. It is a separate
+call that the driver makes once, when it builds an executable.
+
+### Main choices
+
+| Choice | Reason |
+|---|---|
+| The AST is read-only. Results go in a separate typed tree. | The AST belongs to Zaban and serves tools that need no types. A typed tree can also make implicit steps explicit. |
+| The typed tree is close to the source. The flow graph is a second form. | Typing follows the nesting of the source. Ownership follows control flow, including `goto`. One form would suit only one of them. |
+| Types and names are interned, and referred to by id. | Comparing two types is then comparing two integers. |
+| Declarations are referred to by id, not by pointer. | Ids stay valid when tables grow, and can be written to a cache later. |
+| Each check names the rule it enforces, in a comment and in its diagnostic. | The rule names are stable, so code, tests and specification can be compared. |
+| Generic bodies are kept generic. | OC13 checks them once. The compiler makes the specialized copies later. |
+
+### Directory layout
+
+```text
+mana/
+├── include/Z/Mana/
+│   ├── Session.hpp
+│   ├── Package.hpp
+│   ├── Diagnostic.hpp
+│   ├── Collect/
+│   │   ├── Declaration.hpp
+│   │   ├── Scope.hpp
+│   │   ├── Signature.hpp
+│   │   └── Constant.hpp
+│   ├── Types/
+│   │   ├── Type.hpp
+│   │   ├── TypeTable.hpp
+│   │   ├── Inference.hpp
+│   │   └── Traits.hpp
+│   ├── Check/
+│   │   ├── TypedTree.hpp
+│   │   ├── Checker.hpp
+│   │   └── Exhaustiveness.hpp
+│   └── Flow/
+│       ├── Graph.hpp
+│       └── Ownership.hpp
+├── lib/Z/Mana/
+└── tests/
+```
+
+### Suggested Namespace
+
+```cpp
+namespace Z::Mana {
+    // Session, PackageInput, Diagnostic
+    // Z::Mana::Collect, Z::Mana::Types, Z::Mana::Check, Z::Mana::Flow
+}
+```
+
+### Input
+
+```cpp
+using ParsedFile = Zaban::Langs::ZLang::ParsedFile;
+
+/// One directory of a package (U2). Holds its .z files and its .zi, if any.
+struct ModuleInput {
+    std::vector<std::string> path;  // {"web", "net"} for web::net
+    std::vector<ParsedFile>  files;
+};
+
+struct Dependency {
+    std::string name;  // the first segment of its paths (U7)
+    PackageId   package;
+};
+
+struct PackageInput {
+    std::string               name;
+    std::vector<ModuleInput>  modules;
+    std::optional<ParsedFile> main;  // main.z, a module of its own (U21)
+    std::vector<Dependency>   dependencies;
+};
+```
+
+The driver recognizes `main.z` by its name and place. Mana enforces everything
+that follows from it, such as U20 and U21, and that a module has at most one
+`.zi` (U16).
+
+### Session
+
+Owns the tables that packages share, and is the entry point of the library.
+
+```cpp
+class Session {
+public:
+    /// Dependencies must have been checked before.
+    PackageId check_package(PackageInput input);
+
+    /// R5 over every package that `root` reaches.
+    void check_program(PackageId root);
+
+    [[nodiscard]]
+    const CheckedPackage& package(PackageId id) const;
+
+    [[nodiscard]]
+    std::span<const Diagnostic> diagnostics() const;
+};
+```
+
+A session keeps the parsed files it receives, because diagnostics and generic
+bodies refer to them. It is used from one thread.
+
+### Type
+
+```cpp
+struct TypeId { std::uint32_t value; };
+
+enum class TypeKind {
+    Int, Float, Bool, Char, Unit, Never,
+    Pointer,     // *T and const *T
+    Array,       // T[n], with n evaluated
+    Function,    // A -> B, curried (K1)
+    Named,       // a struct, enum, vari or opaque type, with its arguments
+    Parameter,   // a type variable of a generic declaration
+    Projection,  // I::Item (R19)
+    Inference,   // an unknown, only while checking
+    Error,       // stands in for a type that already has a diagnostic
+};
+```
+
+- Aliases are expanded when a type is resolved, so they have no kind (K6).
+- An inference variable is general, integer, or float (literals, L1, L3). None
+  may remain in a finished typed tree.
+- `Error` unifies with everything and reports nothing. One mistake then gives
+  one diagnostic.
+
+### Declaration
+
+```cpp
+struct DeclId { std::uint32_t value; };
+
+enum class DeclKind { Module, Type, Trait, Enforce, Function, Constant };
+
+struct Declaration {
+    DeclKind   kind;
+    NameId     name;
+    ModuleId   module;
+    bool       is_public;
+    Span       span;
+};
+```
+
+Lookup goes from the inside out: the block scopes of the current body, the
+module's declarations (U3), the file's `use` bindings (U8), then the prelude
+(U10). U9 and U10 forbid clashes between the last three, so their order never
+changes a result. A function body does not see the locals of an enclosing
+function (C1), so lookup stops at the `func` and goes on at the module.
+
+### Typed tree
+
+Each expression has its final type and says whether it is a place. Steps that
+are implicit in the source are written out:
+
+| In the source | In the typed tree |
+|---|---|
+| A path such as `io::print` or `shape::Circle` | The declaration or the case it names |
+| `*T` used as `const *T` (T-Const) | A conversion node |
+| `p.f` through a pointer (K8, K27) | A dereference, then the field |
+| `a + b` on a type that enforces `Add` | A call of the trait method |
+| A generic function used at a type | The function with its type arguments |
+| A borrowed temporary receiver (K26) | A hidden local |
+| An omitted type argument or field with a default | The default |
+
+### Flow graph
+
+One graph for each function body and each `func` expression, and one for the
+top level of `main.z` (K23). Its nodes are straight sequences of steps. Its
+edges are the transfers listed in
+[Ownership](../../language/ownership.mdx#the-graph). When the check is done,
+the graph also records:
+
+- whether each use of a place is a copy or a move;
+- which places are dropped on each edge, and in what order (OC2);
+- which drops need a run-time flag, the places that are `maybe` (O6).
+
+### Diagnostic
+
+```cpp
+struct Span {
+    SourceId                 source;
+    OffsetRange<std::size_t> range;
+};
+
+struct Label {
+    Span        span;
+    std::string message;
+};
+
+struct Diagnostic {
+    DiagnosticCode     code;
+    Severity           severity;
+    std::string        rule;    // "O2", "T-Assign"
+    Label              primary;
+    std::vector<Label> related; // "moved here"
+};
+```
+
+**Files with syntax errors.** Zaban leaves out a statement it cannot parse, so
+the names that statement declared are missing. Checking such a package would
+report names as unknown that the author did declare. At first the driver does
+not call Mana when a file has syntax errors. A language server needs more than
+that: Mana can then run and leave out unknown-name errors for the affected
+modules.
+
+### Checks left by the parser
+
+Zaban accepts these programs because the grammar does not rule them out. Mana
+has to reject them:
+
+| Program | Rule | Stage |
+|---|---|---|
+| `pub` inside a block | U11 | Collect |
+| `pub` in `main.z` | U21 | Collect |
+| A statement at the top level of a file other than `main.z` | U20 | Collect |
+| `self` outside the first parameter of a trait or enforce function | R8 | Collect |
+| An array size that is not a constant | K13, K28 | Collect, Check |
+| `let const x;` without an initializer | M1 | Check |
+| An assignment whose left side is not a place | T-Assign | Check |
+| `&>` of something that is not a place | K17 | Check |
+| A `char` literal that needs more than one byte | S2 | Check |
+
+### Testing
+
+- Each rule has at least one program that it accepts and one that it rejects.
+  The rejected one names the expected rule and location.
+- The Z samples in the language pages are good first tests.
+- Mana's own tests do not run programs. Tests that run a program and compare
+  its result belong to the compiler, once it has a backend.
+
+## Implementation Tracking
+
+### Component Status
+
+| Component | Status | Notes |
+|---|---|---|
+| `Diagnostic` | Not Started | Structured errors with rule names. |
+| `TypeTable` | Not Started | Interned types. |
+| `Scope`, `Declaration` | Not Started | Declarations and lookup. |
+| `Constant` | Not Started | Constant expressions (K28). |
+| `Signature` | Not Started | Extraction and `.zi` comparison. |
+| `Inference`, `Checker` | Not Started | Typing for layers 1–3. |
+| `Exhaustiveness` | Not Started | Pattern coverage. |
+| `Traits` | Not Started | Satisfaction, overlap, projections. |
+| `Graph`, `Ownership` | Not Started | Layer 4. |
+| `Session` | Not Started | Entry point. |
+
+### Implementation Milestones
+
+Mana needs `SourceId` and `SourceBuffer` from Zirsakht, and `ParsedFile` from
+Zaban. See the
+[order of work](../../architecture/compilation_pipeline.mdx#order-of-work).
+
+#### Phase 1: Foundations
+- [ ] Create the repository, its build and its tests.
+- [ ] Implement `Span` and `Diagnostic`.
+- [ ] Implement interned names and `TypeTable`.
+- [ ] Implement `PackageInput` and an empty `Session`.
+
+#### Phase 2: Layer 1, one file
+- [ ] Declare and look up names in `main.z`.
+- [ ] Check literals, `let`, operators, places and assignment.
+- [ ] Check functions, calls and recursive groups (K7).
+- [ ] Check `if`, `loop`, labels and `goto`.
+- [ ] Check struct, enum and vari declarations without type parameters.
+- [ ] Check patterns and exhaustiveness.
+- [ ] Evaluate constant expressions.
+
+#### Phase 3: Layer 2
+- [ ] Generic functions and types, and turbofish.
+- [ ] `option` and `result` from a small prelude.
+- [ ] `?`, `??` and `!!`. The `Show` requirement of `!!` (EC6) waits for
+      phase 5.
+
+#### Phase 4: Modules
+- [ ] Several files and modules (U2, U3, U5).
+- [ ] `use`, `pub` and `private` (U6–U14).
+- [ ] Signatures and `.zi` files (U15–U18).
+- [ ] Several packages.
+
+#### Phase 5: Layer 3
+- [ ] Traits, `enforce`, bounds and method calls.
+- [ ] Operators through traits, and conversions.
+- [ ] Associated types.
+- [ ] The prelude traits.
+- [ ] Overlap across packages.
+
+#### Phase 6: Layer 4
+- [ ] Build the flow graph.
+- [ ] Check moves and initialization.
+- [ ] Check borrows.
+- [ ] Record drops and drop flags.
+
+Work on the backend can start once phase 2 is done. Until phase 6, Mana accepts
+programs that break the ownership rules, and does not say where values are
+dropped. Code generated before then is for development only.
+
+### Completion Criteria
+
+Mana can be considered initially complete when:
+
+- Every decided rule of layers 1–4 and every U rule is enforced, or listed
+  here as missing.
+- Every rule has an accepting and a rejecting test.
+- The Z samples in the language pages give the result the pages state.
+- A package with several modules, a `.zi` file and a dependency is checked.
+- One mistake in a program does not cause a chain of unrelated diagnostics.
+
+### Open questions
+
+| Question | Needed by |
+|---|---|
+| The contents of the prelude and `std`. The traits and `str`/`String` are specified, but `print`, for example, only appears in samples. | Phase 3. The backend needs `print` for its first tests |
+| How Z source marks a function whose body is an intrinsic. Statics writes `enforce Add for i32;`, but says that this is notation. | Phase 3 |
+| Whether checked packages are cached on disk. | After phase 4 |

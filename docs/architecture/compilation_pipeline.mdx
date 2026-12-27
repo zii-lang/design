@@ -1,0 +1,188 @@
+---
+title: Compilation Pipeline
+sidebar_position: 1
+---
+
+This page says which project owns each step between a package on disk and a
+checked program, and what each project hands to the next. The language rules
+it cites (U1, K7, …) are in the [language pages](../language/index.mdx).
+
+Status: the ownership table and the principles were decided on 2026-12-27.
+The C++ sketches are **proposed**.
+
+## Projects
+
+| Project | Owns | Does not own |
+|---|---|---|
+| [Zirsakht](https://github.com/zii-lang/zirsakht) | Source text: loading files, `SourceId`, buffers, offset to line and column. See the [Source Manager](../projects/zirsakht/source_manager.mdx). | Anything about what the text means |
+| [Zolal](https://github.com/zii-lang/zolal) | The manifest, finding dependencies, the package graph and its cycle check (U4). | Modules inside a package |
+| [Zaban](https://github.com/zii-lang/zaban) | Syntax: one file's text to an AST. | Names, modules, types |
+| [Mana](../projects/mana/semantic_analysis.mdx) | Meaning: modules, `use`, `pub`, signatures, types, ownership. | Files, manifests, code generation |
+| Z Compiler | The driver: finds a package's files, groups them into modules, runs the other projects in order, prints diagnostics. Later, the specialized copies of generic functions (R3) and code generation. | The rules of the language |
+
+## Principles
+
+- **Mana never opens a file.** It receives parsed files that are already
+  grouped into modules. Tests can then use strings in memory, and a language
+  server can pass unsaved buffers.
+- **The source manager does not know Z.** Questions such as "what does this
+  file define?" need the grammar and the scoping rules, so Mana answers them.
+- **Zaban handles one file at a time.** It parses `use`, `pub` and `.zi`
+  files, and gives them no meaning.
+- **Dependencies point one way.** Zaban depends on Zirsakht. Mana depends on
+  Zaban and Zirsakht. The compiler depends on all of them. Mana does not
+  depend on Zolal: the driver translates between the two.
+
+## Data flow
+
+```text
+Zolal            manifest ──> packages, dependencies first
+                                 │
+                                 │  for each package
+                                 ▼
+Z Compiler       find .z and .zi files, group them by directory (U2)
+                                 │  paths
+                                 ▼
+Zirsakht         load each file ──> SourceId + text
+                                 │
+                                 ▼
+Zaban            lex, preprocess, parse ──> ParsedFile
+                                 │
+                                 ▼
+Mana             1. collect declarations and signatures (whole package)
+                 2. resolve names and check types (each module)
+                 3. check ownership (each function body)
+                                 │
+                                 ▼
+                 checked package + diagnostics
+                                 │
+                                 ▼
+Z Compiler       print diagnostics, specialize generics, generate code
+```
+
+Packages are checked in dependency order, which exists because U4 forbids
+cycles between packages. Modules in one package may use each other (U5), so
+Mana takes a whole package at once and not one module at a time.
+
+## What each step hands over
+
+### Zirsakht to Zaban
+
+The [first version](../projects/zirsakht/source_manager.mdx#first-version) has
+only a small part of the Source Manager design:
+
+- `SourceId`
+- `SourceBuffer`, with its text and the lookup from an offset to a line and a
+  column
+- a `SourceManager` that loads a file (`load_file`) or takes a string
+  (`add_memory`), and returns its id
+
+Change tracking, memory mapping and loading strategies can come later.
+
+### Zaban to Mana
+
+Today `ZParser::parse()` returns a vector of nodes. `Identifier`, and numeric,
+string and `char` literals, do not store their text. It has to be read from
+the source at the node's offsets, and nothing records which source that is.
+Zaban therefore returns the tree together with its source:
+
+```cpp
+namespace Z::Zaban::Langs::ZLang {
+    enum class FileKind {
+        Source,     // .z
+        Signature,  // .zi
+    };
+
+    struct SyntaxDiagnostic {
+        enum class Stage { Lexer, Preprocessor, Parser };
+
+        Stage                        stage;
+        Lex::LexerDiagnosticSeverity severity;
+        OffsetRange<ZOffsetType>     range;
+        std::string                  message;
+    };
+
+    struct ParsedFile {
+        SourceId                            source;
+        std::shared_ptr<const SourceBuffer> text;
+        FileKind                            kind;
+        ZModule                             module;
+        std::vector<SyntaxDiagnostic>       diagnostics;
+
+        /// The source text of a node. Valid while `text` is alive.
+        [[nodiscard]]
+        std::string_view text_of(const AST::Node<ZOffsetType>& node) const;
+
+        [[nodiscard]]
+        bool has_errors() const noexcept;
+    };
+
+    /// Runs the lexer, the preprocessor and the parser.
+    [[nodiscard]]
+    ParsedFile parse_file(SourceId source,
+                          std::shared_ptr<const SourceBuffer> text,
+                          FileKind kind, ZConfigSource& config);
+}
+```
+
+`config` holds the values that `#if` tests. They describe the target and come
+from the driver.
+
+Mana only reads the tree, so the AST getters also have to work on `const`
+nodes. Some do not today, such as `CallAccessExpression::get_arg_at` and
+`Literal::get_value`.
+
+`text_of` is correct as long as every identifier comes from the file. Macros
+are reserved but not designed. A macro that creates names will need another
+source for their text.
+
+### The driver to Mana
+
+One `PackageInput` per package: its name, its modules with their parsed files,
+its `main.z` if it has one, and the packages it depends on. The type is in the
+[Mana design](../projects/mana/semantic_analysis.mdx#input).
+
+### Mana to code generation
+
+The typed tree of every function body, and for each body a control-flow graph
+that says where values are moved and dropped. Code generation should not need
+to look at the AST or repeat a check. It is not designed yet.
+
+Generic bodies arrive generic, already checked, and each call records its type
+arguments. The compiler makes one copy per set of type arguments (R3) and does
+not check the copies again (OC13). It does have to stop when the copies never
+end, which is an open gap in
+[Typing rules](../language/typing-rules.mdx#not-covered-yet).
+
+## Signatures
+
+Two things share this name:
+
+| | The signature | A `.zi` file |
+|---|---|---|
+| What | The `pub` declarations of a module (U15) | Source text that restricts the signature (U16) |
+| Made by | Mana, for every module | The author, when they want one |
+| Lives | In memory | In the module's directory |
+| Used for | Checking every module that uses this one | Choosing the exports, and hiding a type's fields (U17) |
+
+The compiler does not write `.zi` files. A generated one would only repeat the
+`pub` declarations. A command that prints a starting `.zi` can be added later.
+
+## Order of work
+
+1. Zirsakht: the small Source Manager above.
+2. Zaban: `ParsedFile`, `parse_file` and `const` getters.
+3. Mana: a single `main.z` first. Its input is a list of modules from the
+   start, so adding imports does not change its API.
+
+Each repository should pin the commit of the ones it depends on. Zaban
+fetches Zirsakht from `main` today, so a change there can break a Zaban build
+that worked the day before.
+
+## Open questions
+
+| Question | Notes |
+|---|---|
+| Where the source of `std` and the prelude lives, and how the driver finds it | R16 says the prelude is Z source, except for intrinsic bodies |
+| Whether the diagnostic types of Zaban and Mana move to Zirsakht | Decide when the driver prints both |
+| Which project finds and groups files once a language server needs it too | The driver does it for now |

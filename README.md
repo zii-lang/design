@@ -38,6 +38,7 @@ This repository documents the design of projects within the Z ecosystem, includi
 
 - **[Zirsakht](https://github.com/zii-lang/zirsakht):** Shared infrastructure and core utilities.
 - **[Zaban](https://github.com/zii-lang/zaban):** Syntax infrastructure, including lexing, parsing, and AST definitions.
+- **Mana:** Semantic layer, including name resolution, type checking and ownership checking.
 - **[Zolal](https://github.com/zii-lang/zolal):** Toolchain and package management.
 - **Z Compiler:** The compiler implementation and compilation pipeline.
 

@@ -135,17 +135,17 @@ mana/
 │   │   ├── Declaration.hpp
 │   │   ├── Resolution.hpp
 │   │   ├── Resolver.hpp
-│   │   ├── Signature.hpp
-│   │   └── Constant.hpp
+│   │   └── Signature.hpp
 │   ├── Types/
 │   │   ├── Type.hpp
 │   │   ├── TypeTable.hpp
+│   │   ├── Definition.hpp
 │   │   ├── Inference.hpp
 │   │   └── Traits.hpp
 │   ├── Check/
 │   │   ├── TypedTree.hpp
-│   │   ├── Checker.hpp
-│   │   └── Exhaustiveness.hpp
+│   │   ├── Constant.hpp
+│   │   └── Checker.hpp
 │   └── Flow/
 │       ├── Graph.hpp
 │       └── Ownership.hpp
@@ -360,10 +360,11 @@ has to reject them:
 | `Diagnostic` | Done | Structured errors with rule names. |
 | `TypeTable` | In Progress | Interned types. Kinds are added with the code that uses them. |
 | `Resolver`, `Declaration` | In Progress | Declarations and lookup. `main.z` is done, modules are not. |
-| `Constant` | Not Started | Constant expressions (K28). |
+| `Constant`, `Evaluator` | In Progress | Constant expressions (K28). Constants of other modules are missing. |
 | `Signature` | Not Started | Extraction and `.zi` comparison. |
 | `Inference`, `Checker` | In Progress | Typing for layers 1–3. |
-| `Exhaustiveness` | Not Started | Pattern coverage. |
+| `Definition` | In Progress | The contents of struct, enum and vari types, without type parameters. |
+| `Exhaustiveness` | Done | Pattern coverage. |
 | `Traits` | Not Started | Satisfaction, overlap, projections. |
 | `Graph`, `Ownership` | Not Started | Layer 4. |
 | `Session` | In Progress | Entry point. |
@@ -383,11 +384,11 @@ Zaban. See the
 #### Phase 2: Layer 1, one file
 - [x] Declare and look up names in `main.z`.
 - [x] Check literals, `let`, operators, places and assignment.
-- [ ] Evaluate constant expressions. Array types need them (K13).
-- [ ] Check functions, calls and recursive groups (K7).
-- [ ] Check `if`, `loop`, labels and `goto`.
-- [ ] Check struct, enum and vari declarations without type parameters.
-- [ ] Check patterns and exhaustiveness.
+- [x] Evaluate constant expressions. Array types need them (K13).
+- [x] Check functions, calls and recursive groups (K7).
+- [x] Check `if`, `loop`, labels and `goto`.
+- [x] Check struct, enum and vari declarations without type parameters.
+- [x] Check patterns and exhaustiveness.
 
 #### Phase 3: Layer 2
 - [ ] Generic functions and types, and turbofish.

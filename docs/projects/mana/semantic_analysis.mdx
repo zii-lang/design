@@ -77,7 +77,12 @@ CheckedPackage + diagnostics
 4. checks well-formedness: WF-Size, and the trait rules R1, R2, R4, R5 and R6;
 5. extracts each module's signature and compares it with its `.zi`.
 
-No function body is inferred here, because every `pub` function writes its
+Names are resolved in a pass of their own, function bodies included. It
+records what each name refers to in a side table, so the later stages do not
+handle scopes again. Members, fields and labels are left to them, because
+scopes do not decide those.
+
+No type in a function body is inferred here, because every `pub` function writes its
 types (U14).
 
 Constants are the one kind of expression this stage needs. In
@@ -120,11 +125,16 @@ call that the driver makes once, when it builds an executable.
 mana/
 ├── include/Z/Mana/
 │   ├── Session.hpp
+│   ├── Context.hpp
 │   ├── Package.hpp
 │   ├── Diagnostic.hpp
+│   ├── Ids.hpp
+│   ├── Names/
+│   │   └── NameTable.hpp
 │   ├── Collect/
 │   │   ├── Declaration.hpp
-│   │   ├── Scope.hpp
+│   │   ├── Resolution.hpp
+│   │   ├── Resolver.hpp
 │   │   ├── Signature.hpp
 │   │   └── Constant.hpp
 │   ├── Types/
@@ -247,8 +257,13 @@ struct Declaration {
 Lookup goes from the inside out: the block scopes of the current body, the
 module's declarations (U3), the file's `use` bindings (U8), then the prelude
 (U10). U9 and U10 forbid clashes between the last three, so their order never
-changes a result. A function body does not see the locals of an enclosing
+changes a result. In `main.z`, a `let` that is neither a function nor a
+constant is a statement, so its name is a local. A function body does not see the locals of an enclosing
 function (C1), so lookup stops at the `func` and goes on at the module.
+
+Until the prelude exists as Z source, the primitive types and `str` are built
+in. `str` is a declaration without syntax, so that string literals (S1) have a
+type in phase 2.
 
 ### Typed tree
 
@@ -264,6 +279,10 @@ are implicit in the source are written out:
 | A generic function used at a type | The function with its type arguments |
 | A borrowed temporary receiver (K26) | A hidden local |
 | An omitted type argument or field with a default | The default |
+
+Each body has a tree of its own: one for the statements of `main.z`, and one
+for each constant and each function. A tree can then be checked, kept or
+lowered without the others.
 
 ### Flow graph
 
@@ -293,7 +312,8 @@ struct Label {
 struct Diagnostic {
     DiagnosticCode     code;
     Severity           severity;
-    std::string        rule;    // "O2", "T-Assign"
+    std::string        rule;    // "O2", "T-Assign". Empty when Mana cannot
+                                   // check the code yet
     Label              primary;
     std::vector<Label> related; // "moved here"
 };
@@ -337,16 +357,16 @@ has to reject them:
 
 | Component | Status | Notes |
 |---|---|---|
-| `Diagnostic` | Not Started | Structured errors with rule names. |
-| `TypeTable` | Not Started | Interned types. |
-| `Scope`, `Declaration` | Not Started | Declarations and lookup. |
+| `Diagnostic` | Done | Structured errors with rule names. |
+| `TypeTable` | In Progress | Interned types. Kinds are added with the code that uses them. |
+| `Resolver`, `Declaration` | In Progress | Declarations and lookup. `main.z` is done, modules are not. |
 | `Constant` | Not Started | Constant expressions (K28). |
 | `Signature` | Not Started | Extraction and `.zi` comparison. |
-| `Inference`, `Checker` | Not Started | Typing for layers 1–3. |
+| `Inference`, `Checker` | In Progress | Typing for layers 1–3. |
 | `Exhaustiveness` | Not Started | Pattern coverage. |
 | `Traits` | Not Started | Satisfaction, overlap, projections. |
 | `Graph`, `Ownership` | Not Started | Layer 4. |
-| `Session` | Not Started | Entry point. |
+| `Session` | In Progress | Entry point. |
 
 ### Implementation Milestones
 
@@ -355,19 +375,19 @@ Zaban. See the
 [order of work](../../architecture/compilation_pipeline.mdx#order-of-work).
 
 #### Phase 1: Foundations
-- [ ] Create the repository, its build and its tests.
-- [ ] Implement `Span` and `Diagnostic`.
-- [ ] Implement interned names and `TypeTable`.
-- [ ] Implement `PackageInput` and an empty `Session`.
+- [x] Create the repository, its build and its tests.
+- [x] Implement `Span` and `Diagnostic`.
+- [x] Implement interned names and `TypeTable`.
+- [x] Implement `PackageInput` and an empty `Session`.
 
 #### Phase 2: Layer 1, one file
-- [ ] Declare and look up names in `main.z`.
-- [ ] Check literals, `let`, operators, places and assignment.
+- [x] Declare and look up names in `main.z`.
+- [x] Check literals, `let`, operators, places and assignment.
+- [ ] Evaluate constant expressions. Array types need them (K13).
 - [ ] Check functions, calls and recursive groups (K7).
 - [ ] Check `if`, `loop`, labels and `goto`.
 - [ ] Check struct, enum and vari declarations without type parameters.
 - [ ] Check patterns and exhaustiveness.
-- [ ] Evaluate constant expressions.
 
 #### Phase 3: Layer 2
 - [ ] Generic functions and types, and turbofish.
@@ -415,4 +435,5 @@ Mana can be considered initially complete when:
 |---|---|
 | The contents of the prelude and `std`. The traits and `str`/`String` are specified, but `print`, for example, only appears in samples. | Phase 3. The backend needs `print` for its first tests |
 | How Z source marks a function whose body is an intrinsic. Statics writes `enforce Add for i32;`, but says that this is notation. | Phase 3 |
+| How Mana learns the pointer width of the target. It checks `isize` and `usize` literals as 64-bit for now. | The first 32-bit target |
 | Whether checked packages are cached on disk. | After phase 4 |

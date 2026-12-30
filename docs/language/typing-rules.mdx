@@ -186,8 +186,19 @@ type as A (K6). Aliases have no parameters.
 source. Its size is not known, so it is well formed only directly behind a
 pointer, as `*N` or `const *N` (for FFI), or as the meaning of an alias
 (WF-Opaque, decided 2026-12-30). As the type of a variable, a parameter, a
-result, a field, a payload or an array element, or as a type argument, it is
-an error. So is `*>e` when e points to an opaque type.
+result, a field, a payload or an array element, it is an error. So is `*>e`
+when e points to an opaque type.
+
+An opaque type may be an argument of a generic type when the fields and payloads
+of that type are still well formed after the substitution, also through other
+generic types (decided 2026-12-30). With `type FILE;` and
+`type handle = struct<T> { raw: *T };`, `handle<FILE>` is accepted, because it
+stores only a pointer. `option<FILE>` is rejected, because `Some` stores a
+`FILE`, and `option<*FILE>` is accepted.
+
+A type parameter of a generic function or of an `enforce` block cannot stand for
+an opaque type. Its body is checked once, for every T, and may copy or move a T
+(decided 2026-12-30, derived from T-Func).
 
 **WF-Size.** A type may not contain itself *by value*. Build a graph with an
 edge N → M whenever a field or payload of N, after substituting generic

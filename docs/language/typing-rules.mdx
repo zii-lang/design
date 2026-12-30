@@ -144,7 +144,9 @@ j ≤ m ≤ k        Γ ⊢ τᵢ ok for i ≤ m
 Γ ⊢ N<τ₁…τₘ> ok,   meaning N<τ₁…τₘ, d_{m+1}…dₖ>
 ```
 
-A bare `N` means `N<>`, which is allowed only when every parameter has a
+A default cannot name a type parameter of its own declaration, so
+`struct<A, B = A>` is an error (decided 2026-12-30). A bare `N` means `N<>`,
+which is allowed only when every parameter has a
 default. The surface type `A -> B` translates to `A → B`; `*A`, `const *A`,
 `A[n]` and `(A)` translate directly. `unit` and `never` have no surface
 syntax yet: they arise only through inference. `..` (variadic) is not
@@ -206,6 +208,12 @@ arguments, mentions M other than behind `*` or `const *`. Arrays count as by
 value. Function types do not, because a function value has a fixed size. The
 graph must have no cycles. So `type list = vari<T> { Cons(h: T, t: list<T>),
 Nil }` is rejected, while `Cons(h: T, t: *list<T>)` is accepted.
+
+A type argument counts only when the generic type stores it by value (decided
+2026-12-30). With `type handle = struct<T> { raw: *T };` and
+`type box = struct<T> { a: T };`, `type l = struct { n: handle<l> }` is
+accepted, because an `l` stores only a pointer. `type l = struct { n: box<l> }`
+is rejected.
 
 ## Literals
 

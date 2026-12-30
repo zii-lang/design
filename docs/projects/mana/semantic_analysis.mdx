@@ -261,7 +261,7 @@ changes a result. In `main.z`, a `let` that is neither a function nor a
 constant is a statement, so its name is a local. A function body does not see the locals of an enclosing
 function (C1), so lookup stops at the `func` and goes on at the module.
 
-Until the prelude exists as Z source, the primitive types and `str` are built
+Until the prelude exists as Z source, the primitive types, `str`, `option` and `result` are built
 in. `str` is a declaration without syntax, so that string literals (S1) have a
 type in phase 2.
 
@@ -363,7 +363,7 @@ has to reject them:
 | `Constant`, `Evaluator` | In Progress | Constant expressions (K28). Constants of other modules are missing. |
 | `Signature` | Not Started | Extraction and `.zi` comparison. |
 | `Inference`, `Checker` | In Progress | Typing for layers 1–3. |
-| `Definition` | In Progress | The contents of struct, enum and vari types, without type parameters. |
+| `Definition` | In Progress | The contents of struct, enum and vari types. Bounds on type parameters are missing. |
 | `Exhaustiveness` | Done | Pattern coverage. |
 | `Traits` | Not Started | Satisfaction, overlap, projections. |
 | `Graph`, `Ownership` | Not Started | Layer 4. |
@@ -391,10 +391,11 @@ Zaban. See the
 - [x] Check patterns and exhaustiveness.
 
 #### Phase 3: Layer 2
-- [ ] Generic functions and types, and turbofish.
-- [ ] Opaque types as type arguments (WF-Opaque).
-- [ ] `option` and `result` from a small prelude.
-- [ ] `?`, `??` and `!!`. The `Show` requirement of `!!` (EC6) waits for
+- [x] Generic functions and types, and turbofish.
+- [x] Opaque types as type arguments (WF-Opaque).
+- [x] `option` and `result`. They are built in until the prelude exists as Z
+      source.
+- [x] `?`, `??` and `!!`. The `Show` requirement of `!!` (EC6) waits for
       phase 5.
 
 #### Phase 4: Modules

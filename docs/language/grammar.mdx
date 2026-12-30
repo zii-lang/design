@@ -309,7 +309,9 @@ enum_type       ::= "enum" [ ":" annotation ]
 enum_member     ::= IDENTIFIER [ "=" expression ]
 (* An enum is a bare tag. It has no type parameters and no payload
    (decided 2026-12-12). The annotation is the tag type and defaults to
-   u32 (K12). *)
+   u32 (K12). The expression after "=" must be an integer literal, with an
+   optional "-" before it. The typing rules check that, here and in a
+   vari_case, so `(5)` and `1 + 1` are errors. *)
 
 vari_type       ::= "vari" [ generic_params ] [ ":" annotation ]
                     "{" [ vari_case ( "," vari_case )* [ "," ] ] "}"

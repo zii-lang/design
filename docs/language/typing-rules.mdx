@@ -31,7 +31,7 @@ review, and were confirmed the same day, as were K25–K27. K28 was decided on
 | K7 | **Module-level functions are mutually recursive.** Every module-level `let x = func…` is visible in every other one, in every file of the module ([Modules](./modules.mdx), U3). All other statements are checked in order. `type` declarations are visible in their whole block, including in themselves. | T-Module |
 | K8 | **`.` and `[]` see through pointers.** `p.f` works when `p : *S` or `const *S`, as if it were `(*>p).f`. Method calls do the same (K27). | P-FieldPtr |
 | K9 | **Matching through a pointer binds pointers.** Matching `p : const *option<T>` against `Some(x)` gives `x : const *T`. Nothing is moved out of the subject. | P-Ptr |
-| K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. | T-Goto |
+| K10 | **`goto` restrictions.** The target label must be in the same function, in the same block as the `goto` or an enclosing one. A forward `goto` may not skip a `let` in the target block. The labels of one block are distinct, because a `goto` can jump forward and backward, so a second label of the same name would make its target ambiguous. A label of an inner block may have the name of an outer one, and hides it there (decided 2026-12-30). | T-Goto, T-Label |
 | K11 | **Labels name loops.** `label l:` immediately followed by a loop statement names that loop, for `break l;` and `continue l;`. | T-Loop |
 | K12 | **Enums.** The default underlying type is `u32`, and members without `=` count up from the previous one (starting at 0). An enum has no type parameters. The tag type is the optional annotation after `enum`, and it is an integer type. | Declarations |
 | K13 | **Array sizes are constant expressions.** `T[n]` needs an `n` that is a constant expression of type `usize` (K28). Decided 2026-12-21. | WF-Array |
@@ -43,7 +43,7 @@ review, and were confirmed the same day, as were K25–K27. K28 was decided on
 | K19 | **Operator method names.** The method is the trait name in lowercase: `add`, `sub`, `mul`, `div`, `rem`, `neg`, `bitand`, `bitor`, `bitxor`, `shl`, `shr`, `bitnot`, `eq`. `Ord` stays `lt`, `le`, `gt`, `ge`. | T-TraitOp |
 | K20 | **Variant cases.** A `vari` case is a unit name, a positional list in parentheses, or a brace list of real fields. A name in parentheses is a label. Brace fields are required by name when the value is built and when it is matched. Decided 2026-12-12. | T-VariLit, P-CtorFields |
 | K21 | **A skipped `return` does not type the block.** The block has type `never` only when control cannot fall off its end. A `goto` that can reach a label after a `never` statement makes the end reachable, so the type is the last statement's type. Decided 2026-12-12. | T-BlockDiverge |
-| K22 | **Signedness is checked after defaults.** T-Neg's requirement that the operand be signed is a check, like the range checks (L2, L6). It does not solve an integer variable. So `let a = 1; let b = -a;` defaults `a` to `u32`, and then `-a` is an error, as L5 states. `let b : i32 = -a;` still works, because T-Neg's result type is the operand's type, and unification gives `a : i32`. **decided** 2026-12-16, derived from L5. | T-Neg, inference |
+| K22 | **Signedness is checked after defaults.** T-Neg's requirement that the operand be signed is a check, like the range checks (L2, L6). It does not solve an integer variable. So `let a = 1; let b = -a;` defaults `a` to `u32`, and then `-a` is an error, as L5 states. Inside a function or a block, `let b : i32 = -a;` still works, because T-Neg's result type is the operand's type, and unification gives `a : i32`. At the top level of `main.z`, `a` is already `u32` when its statement ends, so that is an error too. **decided** 2026-12-16, derived from L5. | T-Neg, inference |
 | K23 | **The module body is one function body for `goto`.** K10 and T-Goto say "the same function". At module level, the statements of `main.z` count as that function, the only file with top-level statements (U19, U20). So a module-level `goto` targets a label in its own block or an enclosing one, which is what Safety assumes. **decided** 2026-12-16, derived from K10 and the Safety page. | T-Goto |
 | K24 | **Half-conditions use the operator traits.** C-Half accepts ⊕ at σ when T-Eq, T-Ord or T-TraitOp (for `Eq` or `Ord`) types it. Before this, `a == b` worked for a user type that enforces `Eq`, but `when == b` did not. T-CompAssign already includes T-TraitOp. **decided** 2026-12-16, derived from R9. | C-Half, C-PassAll |
 | K25 | **Prelude trait names are reserved.** A module may not declare a trait with the name of a prelude trait. U10 widens this to every prelude name (`Copy`, `Clone`, `Drop`, `Show`, `View`, `From`, `Iterator`, the operator traits). Otherwise a local `trait Show` would hide the prelude one, and `e!!` (EC6) would no longer see the user's `enforce`. Decided 2026-12-16. | WF-Trait |
@@ -183,7 +183,11 @@ block are collected into Θ. They can refer to each other and to themselves
 type as A (K6). Aliases have no parameters.
 
 **Opaque.** `type N;` declares a type with no values that can be written in
-source. Only `*N` and `const *N` are useful (for FFI).
+source. Its size is not known, so it is well formed only directly behind a
+pointer, as `*N` or `const *N` (for FFI), or as the meaning of an alias
+(WF-Opaque, decided 2026-12-30). As the type of a variable, a parameter, a
+result, a field, a payload or an array element, or as a type argument, it is
+an error. So is `*>e` when e points to an opaque type.
 
 **WF-Size.** A type may not contain itself *by value*. Build a graph with an
 edge N → M whenever a field or payload of N, after substituting generic
@@ -369,6 +373,9 @@ An out-of-bounds index is a run-time panic (dynamics).
 ```
 
 - With no parameters (n = 0), the type is `unit → B`.
+- A parameter named `_` takes an argument and adds nothing to the context, as
+  `let _` does. Any number of parameters may be named `_`: the names that must
+  be distinct are the others (decided 2026-12-30).
 - An unannotated parameter or return type is a type the rule may choose; in
   practice, inference picks it.
 - The body's value is the return value (K2). A body ending in `return e;` has
@@ -439,14 +446,17 @@ e = func<ᾱ>(…) …   (ᾱ non-empty)    Γ, x :const τ ⊢ e : τ    ᾱ no
 
 Notes:
 - An omitted annotation `A` is chosen by inference. `let x;` with neither an
-  annotation nor an initializer takes its type from later assignments.
+  annotation nor an initializer takes its type from later assignments. At the
+  top level of `main.z` that is an error, because each statement there is
+  solved on its own (decided 2026-12-28).
 - `let const` requires an initializer.
 - Later `let`s with the same name shadow earlier ones (K5).
 - That a variable is initialized before use is checked in layer 4.
   An owned heap collection already holds the empty collection (S3, OC5). A number already holds zero of its type (L8, OC6). A `char` already holds `''` (S4). A `bool` already holds `false` (L9). An array whose element has an empty value already holds one empty element per slot (S5). An enum, a vari, a struct that contains either, a pointer, and a `str` have no default (OC8, OC10).
-- Recursion (T-LetRec): when e is a `func` expression, x is also in scope
-  inside e, at the same type, monomorphic within its own body (no
-  polymorphic recursion).
+- Recursion (T-LetRec): when e is a `func` expression at module level, x is
+  also in scope inside e, at the same type, monomorphic within its own body
+  (no polymorphic recursion). A local function is not in scope inside itself
+  (C2), so for one the premise of T-LetGen reads `Γ ⊢ e : τ`.
 - A generic binding is implicitly const: P-Var requires a non-generic type,
   so it can't be assigned.
 - When e is `func<ᾱ | C>`, the scheme is `∀ᾱ. C ⇒ τ` (T-LetGenBounds). The
@@ -561,8 +571,10 @@ types) and the same H′.
 Γ ⊢ if e is p => s₁ [else => s₂] endif : τ′
 ```
 
-Here τ′ = τ if there is an `else` or p is irrefutable (`_` or a binding), and
-unit otherwise.
+Here τ′ = τ if there is an `else` or p covers every value of σ, and unit
+otherwise. This is the check of T-IfFull with e as the only header (V5, decided
+2026-12-30). So `if s is o::A(x) => x endif` has the type of `x` when `A` is
+the only case of `o`.
 
 ```
 Γ ⊢ hᵢ : σᵢ  for each header       H₀ = σ₁ … σⱼ
@@ -641,7 +653,6 @@ Notes:
   pointer types.
 - Whether a bare name is a binding or a nullary case is decided by name
   resolution (grammar §8a).
-- A *refutable* pattern is any pattern except `_` and bindings.
 
 ## Error-handling operators (layer 2)
 
@@ -1096,7 +1107,9 @@ them:
    A float literal's variable defaults to `f64` (L3, decided 2026-12-14). `[]` and `null` get
    ordinary variables for the element or pointee type.
 3. **Scope of solving.** Constraints are solved per module-level function
-   group (K7) and per module-level statement. Defaults are applied last.
+   group (K7) and per module-level statement. A later module-level statement
+   therefore never decides the type of an earlier variable. A block is one
+   statement, so its statements are solved together. Defaults are applied last.
    Any other variable still unsolved at that point is an error ("type
    annotation needed").
 4. **No automatic generalization** (K3). Only T-LetGen introduces `∀`, and
@@ -1107,7 +1120,8 @@ them:
 6. **Exhaustiveness** (V5, T-IfFull). The clauses are exhaustive if every
    clause condition is built only from C-IsHalf, C-Half and C-Is joined by
    `and`, there is no `all`, and the pattern matrix (one column per header)
-   covers every value. The coverage check is the "usefulness" algorithm from
+   covers every value. The short form `if e is p` is one clause with e as its
+   header. The coverage check is the "usefulness" algorithm from
    Maranget, *Warnings for pattern matching* (JFP 2007). Any other form of
    condition counts as not exhaustive, so an `else` is needed for a value.
 7. **Traits.** Ψ is built before the statements (K18). Satisfaction

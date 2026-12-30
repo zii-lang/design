@@ -518,8 +518,8 @@ Reading list, roughly in order:
 - **A number starts at zero of its type (OC6, L8).** `let n : i32;` and
   `let u : u32;` own `0`. `let f : f32;` owns `0.0`. `i8`, `i16`, `i64`,
   `isize`, `u8`, `u16`, `u64`, `usize`, and `f64` do the same. The variable
-  is live, so a read is legal. `let n;` with no type still waits for a later
-  assignment. A struct that contains a number stays without a value.
+  is live, so a read is legal. Inside a function or a block, `let n;` with
+  no type waits for a later assignment. A struct that contains a number stays without a value.
 - **`char` starts as `''`, and `bool` starts as `false` (OC7, S4, L9).**
   Both are live. `''` occupies one byte and holds no character. A read is
   legal. Rust's `char` is four bytes because it stores a Unicode scalar.
